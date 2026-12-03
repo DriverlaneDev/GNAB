@@ -42,12 +42,14 @@ GNAB sits quietly in your system tray and captures the screen the moment you pre
 
 ## Download & Install
 
-1. Grab the latest **`Gnab.exe`** from the [Releases page](../../releases/latest).
-2. Double-click to run. It's a single self-contained file — no .NET runtime or installer required.
+1. Grab the latest **`GNAB-Setup.exe`** from the [Releases page](../../releases/latest).
+2. Run it. It's a per-user install — **no administrator rights needed** — that adds GNAB to your Start Menu (with an optional desktop shortcut) and an uninstaller to Add/Remove Programs.
 3. GNAB starts in your system tray. Double-click the tray icon to capture a region, or right-click for all options and **Settings**.
 
+To remove it later: **Settings → Apps → Installed apps → GNAB → Uninstall** (or search "Add or remove programs").
+
 > [!NOTE]
-> **"Windows protected your PC" warning.** GNAB isn't code-signed (signing certificates are expensive for a free tool), so Windows SmartScreen may warn you the first time you run it. Click **More info → Run anyway**. The full source is in this repo if you'd rather build it yourself.
+> **"Windows protected your PC" warning.** The installer isn't code-signed (signing certificates are expensive for a free tool), so Windows SmartScreen may warn you the first time you run it. Click **More info → Run anyway**. The full source is in this repo if you'd rather build it yourself.
 
 ## Default Hotkeys
 
@@ -69,7 +71,14 @@ cd GNAB
 dotnet build Gnab/Gnab.csproj -c Release
 ```
 
-To produce the self-contained single-file executable (what ships on the Releases page):
+To build the installer that ships on the Releases page (requires [Inno Setup 6](https://jrsoftware.org/isdl.php) — `winget install -e --id JRSoftware.InnoSetup`):
+
+```powershell
+./build-installer.ps1
+# output: installer/Output/GNAB-Setup.exe
+```
+
+To produce a standalone single-file executable instead (handy for quick local runs):
 
 ```powershell
 ./publish.ps1

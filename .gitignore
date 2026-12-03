@@ -4,6 +4,9 @@
 [Oo]ut/
 publish/
 
+# Installer build artifacts
+installer/Output/
+
 # Visual Studio / Rider / VS Code
 .vs/
 .vscode/

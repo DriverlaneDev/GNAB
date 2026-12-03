@@ -29,9 +29,11 @@ SetupIconFile=..\Gnab\gnab.ico
 UninstallDisplayIcon={app}\Gnab.exe
 ; Show "GNAB" in Add/Remove Programs (the version has its own column) rather than "GNAB version x.y.z".
 UninstallDisplayName=GNAB
-; GNAB is a single-instance app; let the installer/uninstaller detect and close a running copy.
-AppMutex=Gnab.SingleInstance
-CloseApplications=yes
+; A running GNAB is closed explicitly in [Code] (PrepareToInstall / InitializeUninstall) rather than
+; via AppMutex + CloseApplications. GNAB is a tray app with no ordinary window, so the Restart Manager
+; can't close it gracefully; and a set AppMutex makes a silent install/uninstall abort outright when
+; the app is running. Terminating it directly is the only reliable way to let both proceed.
+CloseApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
@@ -58,6 +60,29 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\Gnab.exe"; Description: "Launch GNAB now"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure CloseRunningGnab;
+var
+  ResultCode: Integer;
+begin
+  { Force-close any running GNAB so files can be replaced (install/upgrade) or removed (uninstall).
+    taskkill returns nonzero when no instance is running, which is fine to ignore. A short pause lets
+    Windows release the file handles before the install/uninstall touches them. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Gnab.exe /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningGnab;
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseRunningGnab;
+  Result := True;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { Remove the startup pointer on uninstall no matter how it was set (installer task or the app's own

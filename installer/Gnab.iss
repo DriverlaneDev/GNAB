@@ -36,6 +36,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Tasks]
+Name: "startupicon"; Description: "Start GNAB automatically when I sign in to Windows"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 
 [Files]
@@ -45,5 +46,22 @@ Source: "..\Gnab\bin\InstallerStage\*"; DestDir: "{app}"; Flags: recursesubdirs 
 Name: "{autoprograms}\GNAB"; Filename: "{app}\Gnab.exe"
 Name: "{autodesktop}\GNAB"; Filename: "{app}\Gnab.exe"; Tasks: desktopicon
 
+[Registry]
+; Always clear any pre-existing startup pointer first — this removes a stale entry left behind by an
+; old portable copy (GNAB uses one Run value named "Gnab" for both portable and installed).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Gnab"; Flags: deletevalue
+; Then, if the user kept the startup option, point it at this install. Written in the same quoted form
+; the app's own "Start with Windows" setting uses, so the two stay consistent.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Gnab"; ValueData: """{app}\Gnab.exe"""; Tasks: startupicon
+
 [Run]
 Filename: "{app}\Gnab.exe"; Description: "Launch GNAB now"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { Remove the startup pointer on uninstall no matter how it was set (installer task or the app's own
+    setting), so uninstalling never leaves an entry pointing at a deleted exe. }
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Gnab');
+end;

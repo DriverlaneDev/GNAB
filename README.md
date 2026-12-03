@@ -43,7 +43,7 @@ GNAB sits quietly in your system tray and captures the screen the moment you pre
 ## Download & Install
 
 1. Grab the latest **`GNAB-Setup.exe`** from the [Releases page](../../releases/latest).
-2. Run it. It's a per-user install — **no administrator rights needed** — that adds GNAB to your Start Menu (with an optional desktop shortcut) and an uninstaller to Add/Remove Programs.
+2. Run it. It's a per-user install — **no administrator rights needed** — that adds GNAB to your Start Menu (with an optional desktop shortcut), offers to start GNAB automatically when you sign in to Windows, and registers an uninstaller in Add/Remove Programs.
 3. GNAB starts in your system tray. Double-click the tray icon to capture a region, or right-click for all options and **Settings**.
 
 To remove it later: **Settings → Apps → Installed apps → GNAB → Uninstall** (or search "Add or remove programs").

@@ -104,6 +104,11 @@ public sealed class TrayApplicationContext : ApplicationContext
             }
             while (retry);
         }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            ShowFailure("Screenshot failed", @"Something went wrong with that capture. Details: %AppData%\Gnab\error.log");
+        }
         finally
         {
             _captureInProgress = false;
@@ -138,13 +143,15 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
 
         string? savedPath = null;
+        var saveFailed = false;
         var shouldSave = action is CaptureAction.Save or CaptureAction.SaveAndCopy;
         var shouldCopy = action is CaptureAction.Copy or CaptureAction.SaveAndCopy or CaptureAction.Edit;
         var copied = false;
 
         if (shouldSave)
         {
-            savedPath = SaveCapture(bmp);
+            // On failure keep going: Save + Copy can still deliver the clipboard half.
+            saveFailed = !TrySaveCapture(bmp, out savedPath);
         }
 
         if (shouldCopy)
@@ -154,7 +161,24 @@ public sealed class TrayApplicationContext : ApplicationContext
 
         if (action == CaptureAction.Edit)
         {
-            EditorLauncher.OpenBlank(_settings);
+            var launch = EditorLauncher.OpenBlank(_settings);
+            if (launch != EditorLaunchResult.Launched)
+            {
+                // Always shown, even with per-capture notifications off: the user asked for an editor and
+                // none appeared, so silence would read as "it's broken".
+                var clipboardNote = copied ? "Copied to the clipboard" : "Could not copy to the clipboard";
+                var reason = launch == EditorLaunchResult.NotConfigured
+                    ? "no editor is set. Choose one in Settings > Editor."
+                    : "the editor couldn't be opened. Check it in Settings > Editor.";
+                _trayIcon.ShowBalloonTip(4000, "No editor opened", $"{clipboardNote}, but {reason}", ToolTipIcon.Warning);
+                return false;
+            }
+        }
+
+        if (saveFailed)
+        {
+            ShowSaveFailure(copied);
+            return false;
         }
 
         if (_settings.ShowNotifications)
@@ -255,7 +279,12 @@ public sealed class TrayApplicationContext : ApplicationContext
 
         if (markupForm.Outcome == MarkupForm.MarkupOutcome.Save)
         {
-            var savedPath = SaveCapture(edited);
+            if (!TrySaveCapture(edited, out var savedPath))
+            {
+                ShowSaveFailure(copied: false);
+                return;
+            }
+
             if (_settings.ShowNotifications)
             {
                 _trayIcon.ShowBalloonTip(1500, "Screenshot captured", savedPath ?? "No changes made", ToolTipIcon.Info);
@@ -272,15 +301,41 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
+    /// <returns>False if saving failed. True with a null path means the user cancelled the dialog.</returns>
+    private bool TrySaveCapture(Bitmap bmp, out string? savedPath)
+    {
+        try
+        {
+            savedPath = SaveCapture(bmp);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            savedPath = null;
+            return false;
+        }
+    }
+
+    private void ShowSaveFailure(bool copied)
+    {
+        var where = _settings.SaveMode == SaveMode.AutoSave ? $" to {_settings.AutoSaveFolder}" : "";
+        var clipboardNote = copied ? " It was copied to the clipboard." : "";
+        ShowFailure("Screenshot not saved", $@"Couldn't save{where}.{clipboardNote} Details: %AppData%\Gnab\error.log");
+    }
+
+    // Failures always notify, even when per-capture notifications are off.
+    private void ShowFailure(string title, string message) =>
+        _trayIcon.ShowBalloonTip(6000, title, message, ToolTipIcon.Error);
+
     private string? SaveCapture(Bitmap bmp)
     {
         string? savedPath;
         if (_settings.SaveMode == SaveMode.AutoSave)
         {
             Directory.CreateDirectory(_settings.AutoSaveFolder);
-            var fileName = $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.{ImageSaver.Extension(_settings.Format)}";
-            savedPath = Path.Combine(_settings.AutoSaveFolder, fileName);
-            ImageSaver.Save(bmp, savedPath, _settings.Format, _settings.JpegQuality);
+            savedPath = ImageSaver.SaveUnique(bmp, _settings.AutoSaveFolder,
+                $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}", _settings.Format, _settings.JpegQuality);
         }
         else
         {

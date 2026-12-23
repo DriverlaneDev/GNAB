@@ -31,6 +31,10 @@ public sealed class HotkeyManager : IDisposable
 
             base.WndProc(ref m);
         }
+
+        // A bare NativeWindow swallows anything thrown inside WndProc (only Control forwards it), so
+        // without this a failure in a hotkey-triggered capture vanishes without even being logged.
+        protected override void OnThreadException(Exception e) => Application.OnThreadException(e);
     }
 
     private readonly HotkeyWindow _window = new();

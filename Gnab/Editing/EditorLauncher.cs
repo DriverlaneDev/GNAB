@@ -4,13 +4,26 @@ using Gnab.Settings;
 
 namespace Gnab.Editing;
 
+public enum EditorLaunchResult
+{
+    Launched,
+    NotConfigured,
+    Failed
+}
+
 public static class EditorLauncher
 {
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    public static void OpenBlank(AppSettings settings)
+    public static EditorLaunchResult OpenBlank(AppSettings settings)
     {
+        if (settings.Editor == EditorChoice.None ||
+            (settings.Editor == EditorChoice.Custom && string.IsNullOrWhiteSpace(settings.CustomEditorPath)))
+        {
+            return EditorLaunchResult.NotConfigured;
+        }
+
         Process? process;
         try
         {
@@ -18,17 +31,20 @@ public static class EditorLauncher
             {
                 EditorChoice.Paint => Process.Start(new ProcessStartInfo("mspaint.exe") { UseShellExecute = true }),
                 EditorChoice.Photos => Process.Start(new ProcessStartInfo("ms-photos:") { UseShellExecute = true }),
-                EditorChoice.Custom when !string.IsNullOrWhiteSpace(settings.CustomEditorPath) =>
+                EditorChoice.Custom =>
                     Process.Start(new ProcessStartInfo(settings.CustomEditorPath) { UseShellExecute = true }),
                 _ => null
             };
         }
-        catch
+        catch (Exception ex)
         {
-            return;
+            ErrorLog.Write(ex);
+            return EditorLaunchResult.Failed;
         }
 
-        if (process == null) return;
+        // Null means Windows handed the request to an already-running app (normal for Photos): it did
+        // open, there's just no process to paste into.
+        if (process == null) return EditorLaunchResult.Launched;
 
         var thread = new Thread(() => PasteIntoWindow(process))
         {
@@ -36,6 +52,7 @@ public static class EditorLauncher
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+        return EditorLaunchResult.Launched;
     }
 
     private static void PasteIntoWindow(Process process)

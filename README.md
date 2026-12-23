@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6" alt="Windows 10/11">
-  <img src="https://img.shields.io/badge/.NET-8.0-512BD4" alt=".NET 8">
+  <img src="https://img.shields.io/badge/.NET-10.0-512BD4" alt=".NET 10">
   <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue" alt="License: PolyForm Noncommercial">
 </p>
 
@@ -63,7 +63,7 @@ All three can be changed under **Settings → Hotkeys** — click **Capture**, t
 
 ## Build from Source
 
-Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
 git clone https://github.com/DriverlaneDev/GNAB.git
@@ -87,7 +87,7 @@ To produce a standalone single-file executable instead (handy for quick local ru
 
 ## Tech
 
-Built with C# and .NET 8 WinForms. Global hotkeys, native dark title bars, and the tray integration use direct Win32 interop; no third-party UI frameworks.
+Built with C# and .NET 10 WinForms. Global hotkeys, native dark title bars, and the tray integration use direct Win32 interop; no third-party UI frameworks.
 
 ## License
 

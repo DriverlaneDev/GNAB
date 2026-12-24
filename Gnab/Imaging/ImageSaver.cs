@@ -9,15 +9,16 @@ public static class ImageSaver
     private static readonly ImageCodecInfo JpegEncoder = ImageCodecInfo.GetImageEncoders()
         .First(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
 
-    public static string Extension(ImageFormatOption option) => option switch
+    private static (string Extension, ImageFormat Format) Describe(ImageFormatOption option) => option switch
     {
-        ImageFormatOption.Png => "png",
-        ImageFormatOption.Jpeg => "jpg",
-        ImageFormatOption.Bmp => "bmp",
-        ImageFormatOption.Gif => "gif",
-        ImageFormatOption.Tiff => "tiff",
-        _ => "png"
+        ImageFormatOption.Jpeg => ("jpg", ImageFormat.Jpeg),
+        ImageFormatOption.Bmp => ("bmp", ImageFormat.Bmp),
+        ImageFormatOption.Gif => ("gif", ImageFormat.Gif),
+        ImageFormatOption.Tiff => ("tiff", ImageFormat.Tiff),
+        _ => ("png", ImageFormat.Png)
     };
+
+    public static string Extension(ImageFormatOption option) => Describe(option).Extension;
 
     public static string SaveDialogFilter(ImageFormatOption option)
     {
@@ -82,13 +83,6 @@ public static class ImageSaver
             return;
         }
 
-        var format = option switch
-        {
-            ImageFormatOption.Bmp => ImageFormat.Bmp,
-            ImageFormatOption.Gif => ImageFormat.Gif,
-            ImageFormatOption.Tiff => ImageFormat.Tiff,
-            _ => ImageFormat.Png
-        };
-        bitmap.Save(stream, format);
+        bitmap.Save(stream, Describe(option).Format);
     }
 }

@@ -9,6 +9,7 @@ dotnet publish (Join-Path $root "Gnab\Gnab.csproj") `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -o $output
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
 Remove-Item (Join-Path $output "Gnab.pdb") -ErrorAction SilentlyContinue
 

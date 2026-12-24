@@ -1,9 +1,9 @@
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
+using Gnab.Capture;
 
 namespace Gnab.UI;
 
-public sealed class MarkupForm : Form
+public sealed class MarkupForm : GnabForm
 {
     public enum MarkupOutcome
     {
@@ -31,41 +31,19 @@ public sealed class MarkupForm : Form
     private Bitmap _canvas;
     private readonly Stack<Bitmap> _undoStack = new();
     private Tool _activeTool = Tool.None;
-    private Color _drawColor = Color.Red;
     private readonly Pen _drawPen = new(Color.Red) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-    private readonly SolidBrush _drawBrush = new(Color.Red);
-    private float _scale = 1f;
+    private readonly float _scale;
 
     private bool _dragging;
     private Point _lastImagePoint;
     private Rectangle _cropSelection;
 
-    private readonly Panel _canvasPanel;
-    private Panel _toolbar = null!;
-    private readonly RoundedButton _btnCrop;
-    private readonly RoundedButton _btnPen;
-    private readonly RoundedButton _btnPencil;
-    private readonly Panel _colorSwatch;
-    private readonly RoundedButton _btnUndo;
-    private readonly RoundedButton _btnCopy;
-    private readonly RoundedButton _btnSave;
-    private readonly RoundedButton _btnDiscard;
+    private readonly CanvasPanel _canvasPanel = new() { Dock = DockStyle.Fill, BackColor = SystemColors.ControlDarkDark };
+    private readonly Dictionary<Tool, RoundedButton> _toolButtons = new();
 
-    public MarkupForm(Bitmap capture)
+    public MarkupForm(Bitmap capture) : base("GNAB - Markup", ThemeManager.BodyFont, popup: true, resizable: true)
     {
         _canvas = (Bitmap)capture.Clone();
-
-        AutoScaleDimensions = new SizeF(96f, 96f);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Font = ThemeManager.BodyFont;
-        Text = "GNAB - Markup";
-        FormBorderStyle = FormBorderStyle.Sizable;
-        MaximizeBox = true;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
-        TopMost = true;
-        StartPosition = FormStartPosition.CenterScreen;
-        KeyPreview = true;
 
         var workArea = Screen.PrimaryScreen!.WorkingArea;
         var maxCanvasWidth = (int)(workArea.Width * 0.85);
@@ -76,87 +54,68 @@ public sealed class MarkupForm : Form
         var canvasHeight = Math.Max(1, (int)(_canvas.Height * _scale));
         ClientSize = new Size(Math.Max(780, canvasWidth), canvasHeight + 56);
 
-        var toolbar = new Panel { Dock = DockStyle.Top, Height = 46 };
+        var palette = ThemeManager.Current;
+        BackColor = palette.Surface;
+        var toolbar = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = palette.Surface };
         Controls.Add(toolbar);
 
-        _btnCrop = new RoundedButton { Text = "Crop", Location = new Point(10, 8), Size = new Size(70, 30), UseMnemonic = false };
-        _btnPen = new RoundedButton { Text = "Pen", Location = new Point(90, 8), Size = new Size(70, 30), UseMnemonic = false };
-        _btnPencil = new RoundedButton { Text = "Pencil", Location = new Point(170, 8), Size = new Size(70, 30), UseMnemonic = false };
-        _colorSwatch = new Panel
+        RoundedButton AddToolbarButton(string text, int x, Action onClick)
+        {
+            var button = new RoundedButton(text) { Location = new Point(x, 8), Size = new Size(70, 30) };
+            button.Click += (_, _) => onClick();
+            toolbar.Controls.Add(button);
+            return button;
+        }
+
+        _toolButtons[Tool.Crop] = AddToolbarButton("Crop", 10, () => SetTool(Tool.Crop));
+        _toolButtons[Tool.Pen] = AddToolbarButton("Pen", 90, () => SetTool(Tool.Pen));
+        _toolButtons[Tool.Pencil] = AddToolbarButton("Pencil", 170, () => SetTool(Tool.Pencil));
+
+        var colorSwatch = new Panel
         {
             Location = new Point(250, 8),
             Size = new Size(36, 30),
-            BackColor = _drawColor,
+            BackColor = _drawPen.Color,
             BorderStyle = BorderStyle.FixedSingle,
             Cursor = Cursors.Hand
         };
-        var colorTip = new ToolTip();
-        colorTip.SetToolTip(_colorSwatch, "Click to change color");
-        _btnUndo = new RoundedButton { Text = "Undo", Location = new Point(296, 8), Size = new Size(70, 30), UseMnemonic = false };
+        colorSwatch.Click += (_, _) => PickColor(colorSwatch);
+        new ToolTip().SetToolTip(colorSwatch, "Click to change color");
+        toolbar.Controls.Add(colorSwatch);
 
-        toolbar.Controls.Add(_btnCrop);
-        toolbar.Controls.Add(_btnPen);
-        toolbar.Controls.Add(_btnPencil);
-        toolbar.Controls.Add(_colorSwatch);
-        toolbar.Controls.Add(_btnUndo);
+        ThemeManager.StyleButton(AddToolbarButton("Undo", 296, Undo), palette);
 
-        // toolbar.Width now reflects its real Dock=Top width (already parented to the Form),
-        // so these Locations and Anchors are computed against the correct size, not a provisional one.
-        _btnDiscard = new RoundedButton
+        // toolbar.Width now reflects its real Dock=Top width (already parented to the Form), so these
+        // Locations and Anchors are computed against the correct size, not a provisional one.
+        var right = toolbar.Width - 15;
+        RoundedButton NewFinishButton(string text, MarkupOutcome outcome)
         {
-            Text = "Discard", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(80, 30),
-            UseMnemonic = false
-        };
-        _btnCopy = new RoundedButton
+            var button = new RoundedButton(text, new Size(80, 30));
+            right -= button.Width;
+            button.Location = new Point(right, 8);
+            right -= 10;
+            button.Click += (_, _) => Finish(outcome);
+            return button;
+        }
+
+        var discard = NewFinishButton("Discard", MarkupOutcome.Discard);
+        var copy = NewFinishButton("Copy", MarkupOutcome.Copy);
+        var save = NewFinishButton("Save", MarkupOutcome.Save);
+        foreach (var button in new[] { save, copy, discard })
         {
-            Text = "Copy", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(80, 30),
-            UseMnemonic = false
-        };
-        _btnSave = new RoundedButton
-        {
-            Text = "Save", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(80, 30),
-            UseMnemonic = false
-        };
-        _btnDiscard.Location = new Point(toolbar.Width - 15 - _btnDiscard.Width, 8);
-        _btnCopy.Location = new Point(_btnDiscard.Location.X - 10 - _btnCopy.Width, 8);
-        _btnSave.Location = new Point(_btnCopy.Location.X - 10 - _btnSave.Width, 8);
+            toolbar.Controls.Add(button);
+            button.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            ThemeManager.StyleButton(button, palette, emphasized: button == save);
+        }
 
-        toolbar.Controls.Add(_btnSave);
-        toolbar.Controls.Add(_btnCopy);
-        toolbar.Controls.Add(_btnDiscard);
-
-        _btnDiscard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _btnCopy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-
-        _canvasPanel = new CanvasPanel(this) { Dock = DockStyle.Fill, BackColor = SystemColors.ControlDarkDark };
+        _canvasPanel.Paint += CanvasOnPaint;
+        _canvasPanel.MouseDown += CanvasOnMouseDown;
+        _canvasPanel.MouseMove += CanvasOnMouseMove;
+        _canvasPanel.MouseUp += CanvasOnMouseUp;
         Controls.Add(_canvasPanel);
         _canvasPanel.BringToFront();
 
-        _btnCrop.Click += (_, _) => SetTool(Tool.Crop);
-        _btnPen.Click += (_, _) => SetTool(Tool.Pen);
-        _btnPencil.Click += (_, _) => SetTool(Tool.Pencil);
-        _colorSwatch.Click += (_, _) => PickColor();
-        _btnUndo.Click += (_, _) => Undo();
-        _btnCopy.Click += (_, _) => Finish(MarkupOutcome.Copy);
-        _btnSave.Click += (_, _) => Finish(MarkupOutcome.Save);
-        _btnDiscard.Click += (_, _) => Finish(MarkupOutcome.Discard);
-
-        _toolbar = toolbar;
-        ApplyTheme(ThemeManager.Current);
         UpdateToolButtons();
-    }
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        ForegroundHelper.ForceForeground(this);
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        BrandColors.ApplyBrandTitleBar(this);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -180,58 +139,39 @@ public sealed class MarkupForm : Form
 
     private void UpdateToolButtons()
     {
-        var palette = ThemeManager.Current;
-        SetToolButtonState(_btnCrop, _activeTool == Tool.Crop, palette);
-        SetToolButtonState(_btnPen, _activeTool == Tool.Pen, palette);
-        SetToolButtonState(_btnPencil, _activeTool == Tool.Pencil, palette);
-    }
-
-    private static void SetToolButtonState(Button button, bool active, ThemePalette palette)
-    {
-        ThemeManager.StyleButton(button, palette, emphasized: active);
-    }
-
-    private void ApplyTheme(ThemePalette palette)
-    {
-        BackColor = palette.Surface;
-        _toolbar.BackColor = palette.Surface;
-
-        ThemeManager.StyleButton(_btnUndo, palette);
-        ThemeManager.StyleButton(_btnCopy, palette);
-        ThemeManager.StyleButton(_btnSave, palette, emphasized: true);
-        ThemeManager.StyleButton(_btnDiscard, palette);
-    }
-
-    private void PickColor()
-    {
-        using var dialog = new ColorDialog { Color = _drawColor };
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        foreach (var (tool, button) in _toolButtons)
         {
-            _drawColor = dialog.Color;
-            _colorSwatch.BackColor = _drawColor;
-            _drawPen.Color = _drawColor;
-            _drawBrush.Color = _drawColor;
+            ThemeManager.StyleButton(button, ThemeManager.Current, emphasized: tool == _activeTool);
         }
     }
 
-    private void PushUndoSnapshot()
+    private void PickColor(Panel swatch)
     {
-        _undoStack.Push((Bitmap)_canvas.Clone());
+        using var dialog = new ColorDialog { Color = _drawPen.Color };
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            swatch.BackColor = _drawPen.Color = dialog.Color;
+        }
     }
+
+    private void PushUndoSnapshot() => _undoStack.Push((Bitmap)_canvas.Clone());
 
     private void Undo()
     {
-        if (_undoStack.Count == 0) return;
-        var previous = _undoStack.Pop();
+        if (_undoStack.Count > 0) ReplaceCanvas(_undoStack.Pop());
+    }
+
+    private void ReplaceCanvas(Bitmap canvas)
+    {
         _canvas.Dispose();
-        _canvas = previous;
+        _canvas = canvas;
         _canvasPanel.Invalidate();
     }
 
     private void Finish(MarkupOutcome outcome)
     {
         Outcome = outcome;
-        EditedImage = outcome is MarkupOutcome.Copy or MarkupOutcome.Save ? (Bitmap)_canvas.Clone() : null;
+        EditedImage = outcome == MarkupOutcome.Discard ? null : (Bitmap)_canvas.Clone();
         DialogResult = DialogResult.OK;
         Close();
     }
@@ -239,157 +179,119 @@ public sealed class MarkupForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
-        while (_undoStack.Count > 0)
+        foreach (var snapshot in _undoStack)
         {
-            _undoStack.Pop().Dispose();
+            snapshot.Dispose();
         }
 
+        _undoStack.Clear();
         _canvas.Dispose();
         _drawPen.Dispose();
-        _drawBrush.Dispose();
+    }
+
+    private Rectangle CanvasBounds()
+    {
+        var width = (int)(_canvas.Width * _scale);
+        var height = (int)(_canvas.Height * _scale);
+        return new Rectangle(
+            Math.Max(0, (_canvasPanel.Width - width) / 2), Math.Max(0, (_canvasPanel.Height - height) / 2), width, height);
+    }
+
+    private Point ToImagePoint(Point screenPoint)
+    {
+        var bounds = CanvasBounds();
+        return new Point(
+            Math.Clamp((int)((screenPoint.X - bounds.X) / _scale), 0, _canvas.Width - 1),
+            Math.Clamp((int)((screenPoint.Y - bounds.Y) / _scale), 0, _canvas.Height - 1));
+    }
+
+    private void CanvasOnPaint(object? sender, PaintEventArgs e)
+    {
+        var bounds = CanvasBounds();
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        e.Graphics.DrawImage(_canvas, bounds);
+
+        if (_activeTool == Tool.Crop && _cropSelection is { Width: > 0, Height: > 0 })
+        {
+            e.Graphics.DrawRectangle(CropSelectionPen,
+                bounds.X + (int)(_cropSelection.X * _scale), bounds.Y + (int)(_cropSelection.Y * _scale),
+                (int)(_cropSelection.Width * _scale), (int)(_cropSelection.Height * _scale));
+        }
+    }
+
+    private void CanvasOnMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || _activeTool == Tool.None) return;
+
+        _dragging = true;
+        _lastImagePoint = ToImagePoint(e.Location);
+
+        if (_activeTool == Tool.Crop)
+        {
+            _cropSelection = new Rectangle(_lastImagePoint, Size.Empty);
+        }
+        else
+        {
+            PushUndoSnapshot();
+            DrawStroke(_lastImagePoint, _lastImagePoint);
+        }
+
+        _canvasPanel.Invalidate();
+    }
+
+    private void CanvasOnMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+
+        var imagePoint = ToImagePoint(e.Location);
+        if (_activeTool == Tool.Crop)
+        {
+            _cropSelection = RegionSelectForm.RectangleBetween(_lastImagePoint, imagePoint);
+        }
+        else if (imagePoint != _lastImagePoint)
+        {
+            DrawStroke(_lastImagePoint, imagePoint);
+            _lastImagePoint = imagePoint;
+        }
+
+        _canvasPanel.Invalidate();
+    }
+
+    private void CanvasOnMouseUp(object? sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+
+        if (_activeTool == Tool.Crop && _cropSelection is { Width: > 2, Height: > 2 })
+        {
+            PushUndoSnapshot();
+            ReplaceCanvas(_canvas.Clone(_cropSelection, _canvas.PixelFormat));
+        }
+
+        _cropSelection = Rectangle.Empty;
+        _canvasPanel.Invalidate();
+    }
+
+    private void DrawStroke(Point from, Point to)
+    {
+        var width = _activeTool == Tool.Pen ? PenWidth : PencilWidth;
+        using var g = Graphics.FromImage(_canvas);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        if (from == to)
+        {
+            // A zero-length line draws nothing, so a single click needs its own dot.
+            using var brush = new SolidBrush(_drawPen.Color);
+            g.FillEllipse(brush, from.X - width / 2f, from.Y - width / 2f, width, width);
+            return;
+        }
+
+        _drawPen.Width = width;
+        g.DrawLine(_drawPen, from, to);
     }
 
     private sealed class CanvasPanel : Panel
     {
-        private readonly MarkupForm _owner;
-
-        public CanvasPanel(MarkupForm owner)
-        {
-            _owner = owner;
-            DoubleBuffered = true;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-
-            var (offsetX, offsetY, drawWidth, drawHeight) = GetCanvasLayout();
-
-            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            e.Graphics.DrawImage(_owner._canvas, new Rectangle(offsetX, offsetY, drawWidth, drawHeight));
-
-            if (_owner._activeTool == Tool.Crop && _owner._cropSelection is { Width: > 0, Height: > 0 })
-            {
-                var screenRect = ImageToScreenRect(_owner._cropSelection, offsetX, offsetY, _owner._scale);
-                e.Graphics.DrawRectangle(CropSelectionPen, screenRect);
-            }
-        }
-
-        private (int OffsetX, int OffsetY, int DrawWidth, int DrawHeight) GetCanvasLayout()
-        {
-            var drawWidth = (int)(_owner._canvas.Width * _owner._scale);
-            var drawHeight = (int)(_owner._canvas.Height * _owner._scale);
-            var offsetX = Math.Max(0, (Width - drawWidth) / 2);
-            var offsetY = Math.Max(0, (Height - drawHeight) / 2);
-            return (offsetX, offsetY, drawWidth, drawHeight);
-        }
-
-        private static Rectangle ImageToScreenRect(Rectangle imageRect, int offsetX, int offsetY, float scale)
-        {
-            return new Rectangle(
-                offsetX + (int)(imageRect.X * scale),
-                offsetY + (int)(imageRect.Y * scale),
-                (int)(imageRect.Width * scale),
-                (int)(imageRect.Height * scale));
-        }
-
-        private Point ToImagePoint(Point screenPoint)
-        {
-            var (offsetX, offsetY, _, _) = GetCanvasLayout();
-
-            var x = (int)((screenPoint.X - offsetX) / _owner._scale);
-            var y = (int)((screenPoint.Y - offsetY) / _owner._scale);
-            return new Point(
-                Math.Clamp(x, 0, _owner._canvas.Width - 1),
-                Math.Clamp(y, 0, _owner._canvas.Height - 1));
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            if (e.Button != MouseButtons.Left || _owner._activeTool == Tool.None) return;
-
-            var imagePoint = ToImagePoint(e.Location);
-            _owner._dragging = true;
-            _owner._lastImagePoint = imagePoint;
-
-            if (_owner._activeTool == Tool.Crop)
-            {
-                _owner._cropSelection = new Rectangle(imagePoint, Size.Empty);
-            }
-            else
-            {
-                _owner.PushUndoSnapshot();
-                DrawDot(imagePoint);
-            }
-
-            Invalidate();
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            if (!_owner._dragging) return;
-
-            var imagePoint = ToImagePoint(e.Location);
-
-            if (_owner._activeTool == Tool.Crop)
-            {
-                _owner._cropSelection = NormalizeRectangle(_owner._lastImagePoint, imagePoint);
-            }
-            else if (_owner._activeTool is Tool.Pen or Tool.Pencil)
-            {
-                DrawLine(_owner._lastImagePoint, imagePoint);
-                _owner._lastImagePoint = imagePoint;
-            }
-
-            Invalidate();
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (!_owner._dragging) return;
-            _owner._dragging = false;
-
-            if (_owner._activeTool == Tool.Crop)
-            {
-                var selection = _owner._cropSelection;
-                if (selection.Width > 2 && selection.Height > 2)
-                {
-                    _owner.PushUndoSnapshot();
-                    var cropped = _owner._canvas.Clone(selection, _owner._canvas.PixelFormat);
-                    _owner._canvas.Dispose();
-                    _owner._canvas = cropped;
-                }
-
-                _owner._cropSelection = Rectangle.Empty;
-            }
-
-            Invalidate();
-        }
-
-        private void DrawDot(Point imagePoint)
-        {
-            var width = _owner._activeTool == Tool.Pen ? PenWidth : PencilWidth;
-            using var g = Graphics.FromImage(_owner._canvas);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.FillEllipse(_owner._drawBrush, imagePoint.X - width / 2f, imagePoint.Y - width / 2f, width, width);
-        }
-
-        private void DrawLine(Point from, Point to)
-        {
-            var width = _owner._activeTool == Tool.Pen ? PenWidth : PencilWidth;
-            using var g = Graphics.FromImage(_owner._canvas);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            _owner._drawPen.Width = width;
-            g.DrawLine(_owner._drawPen, from, to);
-        }
-
-        private static Rectangle NormalizeRectangle(Point a, Point b)
-        {
-            return new Rectangle(
-                Math.Min(a.X, b.X),
-                Math.Min(a.Y, b.Y),
-                Math.Abs(a.X - b.X),
-                Math.Abs(a.Y - b.Y));
-        }
+        public CanvasPanel() => DoubleBuffered = true;
     }
 }

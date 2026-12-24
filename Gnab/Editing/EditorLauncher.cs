@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Gnab.Settings;
+using Gnab.UI;
 
 namespace Gnab.Editing;
 
@@ -13,9 +13,6 @@ public enum EditorLaunchResult
 
 public static class EditorLauncher
 {
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
     public static EditorLaunchResult OpenBlank(AppSettings settings)
     {
         if (settings.Editor == EditorChoice.None ||
@@ -27,14 +24,20 @@ public static class EditorLauncher
         Process? process;
         try
         {
-            process = settings.Editor switch
+            var target = settings.Editor switch
             {
-                EditorChoice.Paint => Process.Start(new ProcessStartInfo("mspaint.exe") { UseShellExecute = true }),
-                EditorChoice.Photos => Process.Start(new ProcessStartInfo("ms-photos:") { UseShellExecute = true }),
-                EditorChoice.Custom =>
-                    Process.Start(new ProcessStartInfo(settings.CustomEditorPath) { UseShellExecute = true }),
-                _ => null
+                EditorChoice.Paint => "mspaint.exe",
+                EditorChoice.Photos => "ms-photos:",
+                _ => settings.CustomEditorPath
             };
+            process = Process.Start(new ProcessStartInfo(target)
+            {
+                UseShellExecute = true,
+                // Windows can look for a bare name like mspaint.exe in the current folder first, which could
+                // be a downloads folder holding an impostor. Paint has no fixed path to use instead (it's a
+                // Store app now), so search from System32, which only an administrator can write to.
+                WorkingDirectory = Path.IsPathFullyQualified(target) ? "" : Environment.SystemDirectory
+            });
         }
         catch (Exception ex)
         {
@@ -77,9 +80,12 @@ public static class EditorLauncher
                 if (handle == IntPtr.Zero) return;
 
                 Thread.Sleep(400);
-                SetForegroundWindow(handle);
+                ForegroundHelper.SetForegroundWindow(handle);
                 Thread.Sleep(150);
-                SendKeys.SendWait("^v");
+
+                // Windows can refuse the focus change, or the user may have clicked elsewhere. Pasting anyway
+                // would drop the screenshot into whatever has focus, e.g. an open chat.
+                if (ForegroundHelper.IsForegroundProcess(process.Id)) SendKeys.SendWait("^v");
             }
             catch
             {

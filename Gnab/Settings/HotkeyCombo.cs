@@ -1,23 +1,9 @@
 namespace Gnab.Settings;
 
-public class HotkeyCombo
+/// <summary>Immutable and compared by value. "Not set" is Key == None.</summary>
+public sealed record HotkeyCombo(HotkeyModifiers Modifiers = HotkeyModifiers.None, Keys Key = Keys.None)
 {
-    public HotkeyModifiers Modifiers { get; set; }
-    public Keys Key { get; set; }
-
-    public HotkeyCombo()
-    {
-    }
-
-    public HotkeyCombo(HotkeyModifiers modifiers, Keys key)
-    {
-        Modifiers = modifiers;
-        Key = key;
-    }
-
     public bool IsAssigned => Key != Keys.None;
-
-    public HotkeyCombo Clone() => new(Modifiers, Key);
 
     public override string ToString()
     {
@@ -52,9 +38,4 @@ public class HotkeyCombo
         >= Keys.NumPad0 and <= Keys.NumPad9 => "Num " + (key - Keys.NumPad0),
         _ => key.ToString()
     };
-
-    public override bool Equals(object? obj) =>
-        obj is HotkeyCombo other && other.Modifiers == Modifiers && other.Key == Key;
-
-    public override int GetHashCode() => HashCode.Combine(Modifiers, Key);
 }

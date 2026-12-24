@@ -21,22 +21,27 @@ public class AppSettings
     public HotkeyCombo RegionHotkey { get; set; } = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Keys.R);
     public HotkeyCombo ActiveWindowHotkey { get; set; } = new(HotkeyModifiers.Control | HotkeyModifiers.Shift, Keys.W);
 
-    public AppSettings Clone()
+    // A shallow copy is enough: every property is a value or immutable.
+    public AppSettings Clone() => (AppSettings)MemberwiseClone();
+
+    /// <summary>
+    /// Replaces anything the app can't work with by its default, one value at a time. The file can be
+    /// hand-edited or damaged, and a null hotkey or unknown option would otherwise crash GNAB at startup
+    /// or stop Settings from opening to fix it.
+    /// </summary>
+    public void RepairInvalidValues()
     {
-        return new AppSettings
-        {
-            DefaultAction = DefaultAction,
-            ShowNotifications = ShowNotifications,
-            Theme = Theme,
-            SaveMode = SaveMode,
-            AutoSaveFolder = AutoSaveFolder,
-            Format = Format,
-            JpegQuality = JpegQuality,
-            Editor = Editor,
-            CustomEditorPath = CustomEditorPath,
-            FullScreenHotkey = FullScreenHotkey.Clone(),
-            RegionHotkey = RegionHotkey.Clone(),
-            ActiveWindowHotkey = ActiveWindowHotkey.Clone()
-        };
+        var defaults = new AppSettings();
+        if (!Enum.IsDefined(DefaultAction)) DefaultAction = defaults.DefaultAction;
+        if (!Enum.IsDefined(Theme)) Theme = defaults.Theme;
+        if (!Enum.IsDefined(SaveMode)) SaveMode = defaults.SaveMode;
+        if (!Enum.IsDefined(Format)) Format = defaults.Format;
+        if (!Enum.IsDefined(Editor)) Editor = defaults.Editor;
+        if (!Path.IsPathFullyQualified(AutoSaveFolder ?? "")) AutoSaveFolder = defaults.AutoSaveFolder;
+        JpegQuality = Math.Clamp(JpegQuality, 1, 100);
+        CustomEditorPath ??= defaults.CustomEditorPath;
+        FullScreenHotkey ??= defaults.FullScreenHotkey;
+        RegionHotkey ??= defaults.RegionHotkey;
+        ActiveWindowHotkey ??= defaults.ActiveWindowHotkey;
     }
 }

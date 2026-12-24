@@ -21,10 +21,18 @@ if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found. Install it with: win
 # program folder, so there is no runtime self-extraction and startup is quicker.
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 dotnet publish $proj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $stage
+# PowerShell does not stop on a failing exe by itself; without this a broken build could still be packaged.
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 Remove-Item (Join-Path $stage "Gnab.pdb") -ErrorAction SilentlyContinue
 
 & $iscc "/DAppVersion=$version" $iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed with exit code $LASTEXITCODE" }
 
+# Checksum to publish next to the installer, in the usual "<hash>  <file>" format.
+$setup = Join-Path $root "installer\Output\GNAB-Setup.exe"
+$hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -Path "$setup.sha256" -Value "$hash  GNAB-Setup.exe" -Encoding ascii
+
 Write-Host ""
-Write-Host "Installer built: $(Join-Path $root 'installer\Output\GNAB-Setup.exe')  (v$version)" -ForegroundColor Green
+Write-Host "Installer built: $setup  (v$version)" -ForegroundColor Green
+Write-Host "SHA-256: $hash"

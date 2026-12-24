@@ -9,7 +9,8 @@ namespace Gnab.UI;
 /// </summary>
 public sealed class RoundedButton : Button
 {
-    public int CornerRadius { get; set; } = 4;
+    private const int CornerRadius = 4;
+
     public Color BorderColor { get; set; } = Color.Gray;
     public int BorderThickness { get; set; } = 1;
 
@@ -17,12 +18,22 @@ public sealed class RoundedButton : Button
     /// the custom tab strip, so the selected tab reads as "attached" to the content pane below it.</summary>
     public bool RoundTopOnly { get; set; }
 
-    public RoundedButton()
+    public RoundedButton(string text)
     {
+        Text = text;
+        UseMnemonic = false;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                   ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
+    }
+
+    /// <summary>A button that grows past <paramref name="minimumSize"/> only if its label needs it.</summary>
+    public RoundedButton(string text, Size minimumSize) : this(text)
+    {
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowOnly;
+        MinimumSize = minimumSize;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -44,7 +55,7 @@ public sealed class RoundedButton : Button
         // rendered smaller than 2x the corner radius (possible transiently during layout) produces a
         // visually broken or self-intersecting path.
         var radius = Math.Max(0, Math.Min(CornerRadius, Math.Min(rect.Width, rect.Height) / 2));
-        using var path = RoundTopOnly ? RoundedTopRectPath(rect, radius) : RoundedRectPath(rect, radius);
+        using var path = RoundedPath(rect, radius, roundBottom: !RoundTopOnly);
 
         using (var fillBrush = new SolidBrush(BackColor))
         {
@@ -61,26 +72,23 @@ public sealed class RoundedButton : Button
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 
-    private static GraphicsPath RoundedRectPath(Rectangle rect, int radius)
+    private static GraphicsPath RoundedPath(Rectangle rect, int radius, bool roundBottom)
     {
         var path = new GraphicsPath();
         var d = radius * 2;
         path.AddArc(rect.X, rect.Y, d, d, 180, 90);
         path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
-        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
-        path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
+        if (roundBottom)
+        {
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+        }
+        else
+        {
+            path.AddLine(rect.Right, rect.Y + radius, rect.Right, rect.Bottom);
+            path.AddLine(rect.Right, rect.Bottom, rect.X, rect.Bottom);
+        }
 
-    private static GraphicsPath RoundedTopRectPath(Rectangle rect, int radius)
-    {
-        var path = new GraphicsPath();
-        var d = radius * 2;
-        path.AddArc(rect.X, rect.Y, d, d, 180, 90);
-        path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
-        path.AddLine(rect.Right, rect.Y + radius, rect.Right, rect.Bottom);
-        path.AddLine(rect.Right, rect.Bottom, rect.X, rect.Bottom);
         path.CloseFigure();
         return path;
     }

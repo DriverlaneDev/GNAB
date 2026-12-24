@@ -10,20 +10,17 @@ public static class StartupManager
     public static bool IsEnabled()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-        var value = key?.GetValue(ValueName) as string;
-        return value != null && value.Trim('"') == Application.ExecutablePath;
+        return (key?.GetValue(ValueName) as string)?.Trim('"') == Application.ExecutablePath;
     }
 
     public static void SetEnabled(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
-        if (key == null) return;
-
         if (enabled)
         {
             key.SetValue(ValueName, $"\"{Application.ExecutablePath}\"");
         }
-        else if (key.GetValue(ValueName) != null)
+        else
         {
             key.DeleteValue(ValueName, throwOnMissingValue: false);
         }

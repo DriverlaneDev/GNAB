@@ -6,30 +6,23 @@ namespace Gnab.UI;
 /// A checkbox drawn entirely from scratch on a plain Control. It does not derive from WinForms'
 /// CheckBox because ButtonBase insists on painting a native focus rectangle (and other chrome) that
 /// bleeds through even a full owner-draw and can't be reliably suppressed. Building on Control gives a
-/// clean surface: we draw the box, checkmark, and label ourselves and toggle Checked on click.
+/// clean surface: we draw the box, checkmark, and label ourselves and toggle Checked on click. (The native
+/// checkmark is also always the system accent color, with no property to recolor it.)
 /// </summary>
 public sealed class AccentCheckBox : Control
 {
     // Track the font so the box reads proportionally at either the standard or the larger Settings size.
     private int BoxSize => Math.Max(14, Font.Height + 1);
     private bool _checked;
-
-    public Color AccentColor { get; set; } = Color.LimeGreen;
-    public Color CheckGlyphColor { get; set; } = Color.Black;
-    public Color BoxBorderColor { get; set; } = Color.Gray;
-    public Color BoxFillColor { get; set; } = Color.White;
-
-    public event EventHandler? CheckedChanged;
+    private ThemePalette _palette = ThemePalette.Light;
 
     public bool Checked
     {
         get => _checked;
         set
         {
-            if (_checked == value) return;
             _checked = value;
             Invalidate();
-            CheckedChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -39,6 +32,13 @@ public sealed class AccentCheckBox : Control
                   ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer |
                   ControlStyles.SupportsTransparentBackColor, true);
         Cursor = Cursors.Hand;
+    }
+
+    public void ApplyTheme(ThemePalette palette)
+    {
+        _palette = palette;
+        ForeColor = palette.TextPrimary;
+        Invalidate();
     }
 
     protected override void OnClick(EventArgs e)
@@ -94,19 +94,19 @@ public sealed class AccentCheckBox : Control
 
         var boxRect = new Rectangle(0, Math.Max(0, (Height - BoxSize) / 2), BoxSize, BoxSize);
 
-        using (var fillBrush = new SolidBrush(Checked ? AccentColor : BoxFillColor))
+        using (var fillBrush = new SolidBrush(Checked ? BrandColors.Accent : _palette.InputFill))
         {
             g.FillRectangle(fillBrush, boxRect);
         }
 
-        using (var borderPen = new Pen(Checked ? AccentColor : BoxBorderColor))
+        using (var borderPen = new Pen(Checked ? BrandColors.Accent : _palette.Border))
         {
             g.DrawRectangle(borderPen, boxRect);
         }
 
         if (Checked)
         {
-            using var checkPen = new Pen(CheckGlyphColor, 2) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var checkPen = new Pen(BrandColors.Dark, 2) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             var s = boxRect.Width;
             PointF[] check =
             [

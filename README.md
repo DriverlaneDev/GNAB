@@ -17,7 +17,7 @@
 
 ---
 
-GNAB sits quietly in your system tray and captures the screen the moment you press a hotkey — full screen, a region you drag out, or the active window. Snap it, then save it, copy it, mark it up, or open it in your editor. No accounts, no telemetry, no background uploads.
+GNAB sits quietly in your system tray and captures the screen the moment you press a hotkey — full screen, a region you drag out, or the active window. Snap it, then save it, copy it, mark it up, or open it in your editor. No accounts, no telemetry, no background uploads — and captures you copy are kept out of Windows' cloud clipboard sync.
 
 ## Features
 
@@ -50,6 +50,8 @@ To remove it later: **Settings → Apps → Installed apps → GNAB → Uninstal
 
 > [!NOTE]
 > **"Windows protected your PC" warning.** The installer isn't code-signed (signing certificates are expensive for a free tool), so Windows SmartScreen may warn you the first time you run it. Click **More info → Run anyway**. The full source is in this repo if you'd rather build it yourself.
+>
+> To check your download, run `Get-FileHash GNAB-Setup.exe` in PowerShell and compare the result with the `GNAB-Setup.exe.sha256` file on the release page (published from v1.0.10 on).
 
 ## Default Hotkeys
 

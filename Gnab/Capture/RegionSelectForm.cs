@@ -23,8 +23,7 @@ public sealed class RegionSelectForm : Form
     private Point _startPoint;
     private Rectangle _selection;
     private bool _selecting;
-    private Point _mousePosition;
-    private bool _hasMousePosition;
+    private Point? _mousePosition;
 
     public Bitmap? Result { get; private set; }
 
@@ -85,14 +84,10 @@ public sealed class RegionSelectForm : Form
             e.Graphics.DrawRectangle(SelectionPen, _selection);
         }
 
-        if (_hasMousePosition)
+        if (_mousePosition is { } mouse)
         {
-            e.Graphics.DrawLine(CrosshairPen,
-                _mousePosition.X - CrosshairArmLength, _mousePosition.Y,
-                _mousePosition.X + CrosshairArmLength, _mousePosition.Y);
-            e.Graphics.DrawLine(CrosshairPen,
-                _mousePosition.X, _mousePosition.Y - CrosshairArmLength,
-                _mousePosition.X, _mousePosition.Y + CrosshairArmLength);
+            e.Graphics.DrawLine(CrosshairPen, mouse.X - CrosshairArmLength, mouse.Y, mouse.X + CrosshairArmLength, mouse.Y);
+            e.Graphics.DrawLine(CrosshairPen, mouse.X, mouse.Y - CrosshairArmLength, mouse.X, mouse.Y + CrosshairArmLength);
         }
     }
 
@@ -107,12 +102,11 @@ public sealed class RegionSelectForm : Form
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        _hasMousePosition = true;
         _mousePosition = e.Location;
 
         if (_selecting)
         {
-            _selection = NormalizeRectangle(_startPoint, e.Location);
+            _selection = RectangleBetween(_startPoint, e.Location);
         }
 
         Invalidate();
@@ -122,7 +116,7 @@ public sealed class RegionSelectForm : Form
     {
         if (!_selecting) return;
         _selecting = false;
-        _selection = NormalizeRectangle(_startPoint, e.Location);
+        _selection = RectangleBetween(_startPoint, e.Location);
 
         if (_selection.Width > 2 && _selection.Height > 2)
         {
@@ -149,12 +143,7 @@ public sealed class RegionSelectForm : Form
         _fullImage.Dispose();
     }
 
-    private static Rectangle NormalizeRectangle(Point a, Point b)
-    {
-        return new Rectangle(
-            Math.Min(a.X, b.X),
-            Math.Min(a.Y, b.Y),
-            Math.Abs(a.X - b.X),
-            Math.Abs(a.Y - b.Y));
-    }
+    /// <summary>The rectangle spanned by a drag, whichever direction it went.</summary>
+    internal static Rectangle RectangleBetween(Point a, Point b) => Rectangle.FromLTRB(
+        Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
 }

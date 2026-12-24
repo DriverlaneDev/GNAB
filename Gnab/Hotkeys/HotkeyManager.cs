@@ -3,7 +3,7 @@ using Gnab.Settings;
 
 namespace Gnab.Hotkeys;
 
-public sealed class HotkeyManager : IDisposable
+public sealed class HotkeyManager : NativeWindow, IDisposable
 {
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -13,43 +13,23 @@ public sealed class HotkeyManager : IDisposable
 
     private const int WmHotkey = 0x0312;
 
-    private sealed class HotkeyWindow : NativeWindow
-    {
-        public event Action<int>? HotkeyPressed;
-
-        public HotkeyWindow()
-        {
-            CreateHandle(new CreateParams());
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WmHotkey)
-            {
-                HotkeyPressed?.Invoke(m.WParam.ToInt32());
-            }
-
-            base.WndProc(ref m);
-        }
-
-        // A bare NativeWindow swallows anything thrown inside WndProc (only Control forwards it), so
-        // without this a failure in a hotkey-triggered capture vanishes without even being logged.
-        protected override void OnThreadException(Exception e) => Application.OnThreadException(e);
-    }
-
-    private readonly HotkeyWindow _window = new();
     private readonly Dictionary<int, Action> _actions = new();
 
-    public HotkeyManager()
+    public HotkeyManager() => CreateHandle(new CreateParams());
+
+    protected override void WndProc(ref Message m)
     {
-        _window.HotkeyPressed += id =>
+        if (m.Msg == WmHotkey && _actions.TryGetValue(m.WParam.ToInt32(), out var action))
         {
-            if (_actions.TryGetValue(id, out var action))
-            {
-                action();
-            }
-        };
+            action();
+        }
+
+        base.WndProc(ref m);
     }
+
+    // A bare NativeWindow swallows anything thrown inside WndProc (only Control forwards it), so
+    // without this a failure in a hotkey-triggered capture vanishes without even being logged.
+    protected override void OnThreadException(Exception e) => Application.OnThreadException(e);
 
     /// <summary>
     /// Registers a hotkey under a caller-supplied stable id. Reusing the same id on a later call
@@ -58,28 +38,16 @@ public sealed class HotkeyManager : IDisposable
     /// </summary>
     public bool Register(int id, HotkeyCombo combo, Action action)
     {
-        if (!combo.IsAssigned)
-        {
-            UnregisterHotKey(_window.Handle, id);
-            _actions.Remove(id);
-            return false;
-        }
-
-        if (RegisterHotKey(_window.Handle, id, (uint)combo.Modifiers, (uint)combo.Key))
-        {
-            _actions[id] = action;
-            return true;
-        }
-
-        _actions.Remove(id);
-        return false;
+        if (!RegisterHotKey(Handle, id, (uint)combo.Modifiers, (uint)combo.Key)) return false;
+        _actions[id] = action;
+        return true;
     }
 
     public void UnregisterAll()
     {
         foreach (var id in _actions.Keys)
         {
-            UnregisterHotKey(_window.Handle, id);
+            UnregisterHotKey(Handle, id);
         }
 
         _actions.Clear();
@@ -88,6 +56,6 @@ public sealed class HotkeyManager : IDisposable
     public void Dispose()
     {
         UnregisterAll();
-        _window.DestroyHandle();
+        DestroyHandle();
     }
 }

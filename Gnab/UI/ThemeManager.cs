@@ -35,16 +35,10 @@ public static class ThemeManager
         return new Font("Segoe UI", size, style);
     }
 
-    public static void Refresh(AppTheme theme)
-    {
-        Current = theme switch
-        {
-            AppTheme.Dark => ThemePalette.Dark,
-            AppTheme.Light => ThemePalette.Light,
-            AppTheme.System => IsSystemDarkMode() ? ThemePalette.Dark : ThemePalette.Light,
-            _ => ThemePalette.Light
-        };
-    }
+    public static void Refresh(AppTheme theme) => Current = Resolve(theme);
+
+    public static ThemePalette Resolve(AppTheme theme) =>
+        theme == AppTheme.Dark || (theme == AppTheme.System && IsSystemDarkMode()) ? ThemePalette.Dark : ThemePalette.Light;
 
     private static bool IsSystemDarkMode()
     {
@@ -66,37 +60,19 @@ public static class ThemeManager
     /// background. This replaced a native TabControl, which always drew a themed border/background
     /// around the content area that ignored BackColor and couldn't be fully suppressed.
     /// </summary>
-    public static void StyleTabButton(RoundedButton button, ThemePalette palette, bool isSelected)
-    {
-        button.Font = EmphasisFont;
-        button.BackColor = isSelected ? palette.Surface : palette.Canvas;
-        button.ForeColor = isSelected ? palette.TextPrimary : palette.TextSecondary;
-        button.BorderColor = palette.Canvas;
-        button.BorderThickness = 0;
-        button.Invalidate();
-    }
+    public static void StyleTabButton(RoundedButton button, ThemePalette palette, bool isSelected) =>
+        Paint(button, isSelected ? palette.Surface : palette.Canvas,
+            isSelected ? palette.TextPrimary : palette.TextSecondary, palette.Canvas, borderThickness: 0, SettingsEmphasisFont);
 
     /// <summary>
     /// Applies theme colors to a button. Backgrounds always stay neutral (no accent fills) — an
     /// emphasized button (e.g. a dialog's default action) only gets a slightly bolder border, matching
     /// how native Windows highlights a default button rather than filling it with color.
     /// </summary>
-    public static void StyleButton(Button button, ThemePalette palette, bool emphasized = false)
-    {
-        button.FlatStyle = FlatStyle.Flat;
-        button.BackColor = palette.InputFill;
-        button.ForeColor = palette.TextPrimary;
-        button.Font = EmphasisFont;
-        button.FlatAppearance.BorderColor = emphasized ? palette.BorderStrong : palette.Border;
-        button.FlatAppearance.BorderSize = 1;
-
-        if (button is RoundedButton rounded)
-        {
-            rounded.BorderColor = emphasized ? palette.BorderStrong : palette.Border;
-            rounded.BorderThickness = 1;
-            rounded.Invalidate();
-        }
-    }
+    /// <param name="font">Defaults to the standard emphasis font; Settings passes its larger one.</param>
+    public static void StyleButton(RoundedButton button, ThemePalette palette, bool emphasized = false, Font? font = null) =>
+        Paint(button, palette.InputFill, palette.TextPrimary, emphasized ? palette.BorderStrong : palette.Border,
+            borderThickness: 1, font ?? EmphasisFont);
 
     /// <summary>
     /// A red-tinted "discard" treatment for a Cancel/dismiss button so it stands out from the neutral
@@ -109,12 +85,17 @@ public static class ThemeManager
         var text = palette.IsDark ? Color.FromArgb(0xF0, 0x99, 0x95) : Color.FromArgb(0xA3, 0x2D, 0x2D);
         var border = palette.IsDark ? Color.FromArgb(0x8A, 0x3A, 0x3A) : Color.FromArgb(0xD8, 0x6B, 0x6B);
 
-        button.FlatStyle = FlatStyle.Flat;
+        Paint(button, fill, text, border, borderThickness: 1, EmphasisFont);
+    }
+
+    private static void Paint(RoundedButton button, Color fill, Color text, Color border, int borderThickness, Font font)
+    {
         button.BackColor = fill;
         button.ForeColor = text;
-        button.Font = EmphasisFont;
         button.BorderColor = border;
-        button.BorderThickness = 1;
+        button.BorderThickness = borderThickness;
+        button.FlatAppearance.BorderSize = borderThickness;
+        button.Font = font;
         button.Invalidate();
     }
 
@@ -123,69 +104,5 @@ public static class ThemeManager
         textBox.BackColor = palette.InputFill;
         textBox.ForeColor = palette.TextPrimary;
         textBox.BorderStyle = BorderStyle.FixedSingle;
-    }
-
-    /// <summary>
-    /// The native checkmark glyph is drawn by Windows using the system accent color (blue) with no
-    /// property to recolor it, so AccentCheckBox owner-draws its own box/checkmark instead.
-    /// </summary>
-    public static void StyleCheckBox(AccentCheckBox checkBox, ThemePalette palette)
-    {
-        checkBox.ForeColor = palette.TextPrimary;
-        checkBox.AccentColor = BrandColors.Accent;
-        checkBox.CheckGlyphColor = BrandColors.Dark;
-        checkBox.BoxBorderColor = palette.Border;
-        checkBox.BoxFillColor = palette.InputFill;
-        checkBox.Invalidate();
-    }
-
-    /// <summary>
-    /// ComboBox's BackColor/ForeColor only theme the closed control, not the dropdown popup list —
-    /// that list is always drawn white by Windows unless owner-drawn, so dark mode needs owner-draw
-    /// for the items. The dropdown arrow button itself is separate native chrome with no owner-draw
-    /// hook at all; DarkComboBox instances get a small painted overlay for that region instead.
-    /// </summary>
-    public static void StyleComboBox(ComboBox comboBox, ThemePalette palette)
-    {
-        comboBox.BackColor = palette.InputFill;
-        comboBox.ForeColor = palette.TextPrimary;
-        comboBox.DrawItem -= ComboBoxOnDrawItem;
-
-        if (comboBox is DarkComboBox darkCombo)
-        {
-            darkCombo.DarkArrow = palette.IsDark;
-            darkCombo.ArrowBackColor = palette.InputFill;
-            darkCombo.ArrowColor = BrandColors.Accent;
-            darkCombo.Invalidate();
-        }
-
-        if (!palette.IsDark)
-        {
-            comboBox.DrawMode = DrawMode.Normal;
-            return;
-        }
-
-        comboBox.Tag = palette;
-        comboBox.DrawMode = DrawMode.OwnerDrawFixed;
-        // OwnerDrawFixed uses a single ItemHeight for every dropdown row; the default is tuned for the
-        // default font and clips taller text, so track the control's actual font height.
-        comboBox.ItemHeight = comboBox.Font.Height + 2;
-        comboBox.DrawItem += ComboBoxOnDrawItem;
-    }
-
-    private static void ComboBoxOnDrawItem(object? sender, DrawItemEventArgs e)
-    {
-        if (sender is not ComboBox comboBox || comboBox.Tag is not ThemePalette palette) return;
-        if (e.Index < 0) return;
-
-        var isSelected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-        var background = isSelected ? palette.BorderStrong : palette.InputFill;
-
-        using var brush = new SolidBrush(background);
-        e.Graphics.FillRectangle(brush, e.Bounds);
-
-        var text = comboBox.GetItemText(comboBox.Items[e.Index]);
-        TextRenderer.DrawText(e.Graphics, text, comboBox.Font, e.Bounds, palette.TextPrimary,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
     }
 }

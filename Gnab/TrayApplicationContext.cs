@@ -9,10 +9,6 @@ namespace Gnab;
 
 public sealed class TrayApplicationContext : ApplicationContext
 {
-    private const int HotkeyIdFullScreen = 1;
-    private const int HotkeyIdRegion = 2;
-    private const int HotkeyIdActiveWindow = 3;
-
     private readonly NotifyIcon _trayIcon;
     private readonly HotkeyManager _hotkeyManager = new();
     private AppSettings _settings;
@@ -20,7 +16,7 @@ public sealed class TrayApplicationContext : ApplicationContext
 
     public TrayApplicationContext()
     {
-        _settings = SettingsManager.Load();
+        _settings = SettingsManager.Load(SettingsManager.DefaultPath);
         ThemeManager.Refresh(_settings.Theme);
 
         var menu = new ContextMenuStrip();
@@ -53,23 +49,21 @@ public sealed class TrayApplicationContext : ApplicationContext
         _hotkeyManager.UnregisterAll();
 
         var failed = new List<string>();
-        TryRegister(HotkeyIdFullScreen, "Full screen", _settings.FullScreenHotkey, CaptureMode.FullScreen, failed);
-        TryRegister(HotkeyIdRegion, "Region", _settings.RegionHotkey, CaptureMode.Region, failed);
-        TryRegister(HotkeyIdActiveWindow, "Active window", _settings.ActiveWindowHotkey, CaptureMode.ActiveWindow, failed);
+        TryRegister("Full screen", _settings.FullScreenHotkey, CaptureMode.FullScreen, failed);
+        TryRegister("Region", _settings.RegionHotkey, CaptureMode.Region, failed);
+        TryRegister("Active window", _settings.ActiveWindowHotkey, CaptureMode.ActiveWindow, failed);
 
         if (failed.Count > 0)
         {
-            _trayIcon.ShowBalloonTip(4000, "Hotkey unavailable",
+            Alert("Hotkey unavailable",
                 $"Already in use by another app, so it won't work in GNAB: {string.Join(", ", failed)}. " +
-                "Pick a different combination in Settings > Hotkeys.",
-                ToolTipIcon.Warning);
+                "Pick a different combination in Settings > Hotkeys.");
         }
     }
 
-    private void TryRegister(int id, string label, HotkeyCombo combo, CaptureMode mode, List<string> failed)
+    private void TryRegister(string label, HotkeyCombo combo, CaptureMode mode, List<string> failed)
     {
-        if (!combo.IsAssigned) return;
-        if (!_hotkeyManager.Register(id, combo, () => Capture(mode)))
+        if (combo.IsAssigned && !_hotkeyManager.Register((int)mode, combo, () => Capture(mode)))
         {
             failed.Add($"{label} ({combo})");
         }
@@ -107,7 +101,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex)
         {
             ErrorLog.Write(ex);
-            ShowFailure("Screenshot failed", @"Something went wrong with that capture. Details: %AppData%\Gnab\error.log");
+            Alert("Screenshot failed", @"Something went wrong with that capture. Details: %AppData%\Gnab\error.log", ToolTipIcon.Error);
         }
         finally
         {
@@ -127,137 +121,127 @@ public sealed class TrayApplicationContext : ApplicationContext
     private bool ProcessCapture(Bitmap bmp)
     {
         var action = ResolveAction();
-        if (action == CaptureAction.Retry) return true;
-        if (action == CaptureAction.Cancel) return false;
-
-        if (action == CaptureAction.Markup)
+        switch (action)
         {
-            ProcessMarkup(bmp);
-            return false;
+            case CaptureAction.Retry:
+                return true;
+            case CaptureAction.Cancel:
+                break;
+            case CaptureAction.Markup:
+                ProcessMarkup(bmp);
+                break;
+            case CaptureAction.CopyText:
+                ProcessCopyText(bmp);
+                break;
+            default:
+                Deliver(bmp, action);
+                break;
         }
 
-        if (action == CaptureAction.CopyText)
-        {
-            ProcessCopyText(bmp);
-            return false;
-        }
+        return false;
+    }
 
+    /// <summary>Saves, copies and/or opens the editor for a finished image, then reports how it went.</summary>
+    private void Deliver(Bitmap bmp, CaptureAction action)
+    {
+        // On a failed save keep going: Save + Copy can still deliver the clipboard half.
         string? savedPath = null;
-        var saveFailed = false;
-        var shouldSave = action is CaptureAction.Save or CaptureAction.SaveAndCopy;
+        var saveFailed = action is CaptureAction.Save or CaptureAction.SaveAndCopy && !TrySaveCapture(bmp, out savedPath);
+
         var shouldCopy = action is CaptureAction.Copy or CaptureAction.SaveAndCopy or CaptureAction.Edit;
-        var copied = false;
-
-        if (shouldSave)
-        {
-            // On failure keep going: Save + Copy can still deliver the clipboard half.
-            saveFailed = !TrySaveCapture(bmp, out savedPath);
-        }
-
-        if (shouldCopy)
-        {
-            copied = ClipboardHelper.TrySetImage(bmp);
-        }
+        var copied = shouldCopy && ClipboardHelper.TrySetImage(bmp);
 
         if (action == CaptureAction.Edit)
         {
             var launch = EditorLauncher.OpenBlank(_settings);
             if (launch != EditorLaunchResult.Launched)
             {
-                // Always shown, even with per-capture notifications off: the user asked for an editor and
-                // none appeared, so silence would read as "it's broken".
+                // The user asked for an editor and none appeared, so silence would read as "it's broken".
                 var clipboardNote = copied ? "Copied to the clipboard" : "Could not copy to the clipboard";
                 var reason = launch == EditorLaunchResult.NotConfigured
                     ? "no editor is set. Choose one in Settings > Editor."
                     : "the editor couldn't be opened. Check it in Settings > Editor.";
-                _trayIcon.ShowBalloonTip(4000, "No editor opened", $"{clipboardNote}, but {reason}", ToolTipIcon.Warning);
-                return false;
+                Alert("No editor opened", $"{clipboardNote}, but {reason}");
+                return;
             }
         }
 
         if (saveFailed)
         {
-            ShowSaveFailure(copied);
-            return false;
+            var where = _settings.SaveMode == SaveMode.AutoSave ? $" to {_settings.AutoSaveFolder}" : "";
+            var clipboardNote = copied ? " It was copied to the clipboard." : "";
+            Alert("Screenshot not saved",
+                $@"Couldn't save{where}.{clipboardNote} Details: %AppData%\Gnab\error.log", ToolTipIcon.Error);
+            return;
         }
 
-        if (_settings.ShowNotifications)
-        {
-            var message = savedPath
-                ?? (shouldCopy ? (copied ? "Copied to clipboard" : "Could not copy to clipboard") : "No changes made");
-            var icon = shouldCopy && !copied ? ToolTipIcon.Warning : ToolTipIcon.Info;
-            _trayIcon.ShowBalloonTip(1500, "Screenshot captured", message, icon);
-        }
-
-        return false;
+        var message = savedPath
+            ?? (shouldCopy ? (copied ? "Copied to clipboard" : "Could not copy to clipboard") : "No changes made");
+        Notify("Screenshot captured", message, shouldCopy && !copied ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
+
+    /// <summary>Routine confirmation, which the user can turn off in Settings.</summary>
+    private void Notify(string title, string message, ToolTipIcon icon = ToolTipIcon.Info)
+    {
+        if (_settings.ShowNotifications) Alert(title, message, icon);
+    }
+
+    /// <summary>Always shown, even with per-capture notifications off: something didn't go as asked.</summary>
+    private void Alert(string title, string message, ToolTipIcon icon = ToolTipIcon.Warning) =>
+        _trayIcon.ShowBalloonTip(5000, title, message, icon); // Windows ignores the timeout since Vista.
 
     private CaptureAction ResolveAction()
     {
-        if (_settings.DefaultAction != DefaultAction.Ask)
+        switch (_settings.DefaultAction)
         {
-            return _settings.DefaultAction switch
-            {
-                DefaultAction.Save => CaptureAction.Save,
-                DefaultAction.Copy => CaptureAction.Copy,
-                DefaultAction.SaveAndCopy => CaptureAction.SaveAndCopy,
-                DefaultAction.Edit => CaptureAction.Edit,
-                DefaultAction.Markup => CaptureAction.Markup,
-                _ => CaptureAction.Cancel
-            };
+            case DefaultAction.Save: return CaptureAction.Save;
+            case DefaultAction.Copy: return CaptureAction.Copy;
+            case DefaultAction.SaveAndCopy: return CaptureAction.SaveAndCopy;
+            case DefaultAction.Edit: return CaptureAction.Edit;
+            case DefaultAction.Markup: return CaptureAction.Markup;
+            default:
+                using (var prompt = new CapturePromptForm())
+                {
+                    prompt.ShowDialog();
+                    return prompt.ChosenAction;
+                }
         }
-
-        using var prompt = new CapturePromptForm();
-        prompt.ShowDialog();
-        return prompt.ChosenAction;
     }
 
+    // The no-result cases here always alert: the user explicitly asked for text.
     private void ProcessCopyText(Bitmap bmp)
     {
-        OcrService.OcrResult result;
+        string? text;
         try
         {
             // RecognizeAsync runs off the UI thread, so blocking here can't deadlock on a sync context.
-            result = Task.Run(() => OcrService.RecognizeAsync(bmp)).GetAwaiter().GetResult();
+            text = Task.Run(() => OcrService.RecognizeAsync(bmp)).GetAwaiter().GetResult();
         }
-        catch
+        catch (Exception ex)
         {
             // OCR is best-effort; a failure must never take down the capture pipeline.
-            _trayIcon.ShowBalloonTip(2500, "Text capture failed",
-                "Couldn't read text from that screenshot.", ToolTipIcon.Warning);
+            ErrorLog.Write(ex);
+            Alert("Text capture failed", "Couldn't read text from that screenshot.");
             return;
         }
 
-        // The no-result cases below always notify, even when per-capture notifications are off: the user
-        // explicitly asked for text, so silence would just read as "it's broken".
-        if (!result.EngineAvailable)
+        if (text == null)
         {
-            _trayIcon.ShowBalloonTip(6000, "Text capture unavailable",
-                "No OCR language is installed. Add one under Windows Settings > Time & language > Language & region.",
-                ToolTipIcon.Warning);
-            return;
+            Alert("Text capture unavailable",
+                "No OCR language is installed. Add one under Windows Settings > Time & language > Language & region.");
         }
-
-        var text = result.Text.Trim();
-        if (text.Length == 0)
+        else if (string.IsNullOrWhiteSpace(text))
         {
-            _trayIcon.ShowBalloonTip(2500, "No text found",
-                "GNAB didn't find any readable text in that screenshot.", ToolTipIcon.Warning);
-            return;
+            Alert("No text found", "GNAB didn't find any readable text in that screenshot.");
         }
-
-        if (!ClipboardHelper.TrySetText(result.Text))
+        else if (!ClipboardHelper.TrySetText(text))
         {
-            _trayIcon.ShowBalloonTip(2500, "Clipboard busy",
-                "Found text, but couldn't copy it — try again.", ToolTipIcon.Warning);
-            return;
+            Alert("Clipboard busy", "Found text, but couldn't copy it — try again.");
         }
-
-        if (_settings.ShowNotifications)
+        else
         {
             var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-            var message = words == 1 ? "Copied 1 word to the clipboard" : $"Copied {words} words to the clipboard";
-            _trayIcon.ShowBalloonTip(1500, "Text copied", message, ToolTipIcon.Info);
+            Notify("Text copied", words == 1 ? "Copied 1 word to the clipboard" : $"Copied {words} words to the clipboard");
         }
     }
 
@@ -269,36 +253,11 @@ public sealed class TrayApplicationContext : ApplicationContext
         using var edited = markupForm.EditedImage;
         if (edited == null)
         {
-            if (_settings.ShowNotifications)
-            {
-                _trayIcon.ShowBalloonTip(1500, "Screenshot captured", "Markup discarded", ToolTipIcon.Info);
-            }
-
+            Notify("Screenshot captured", "Markup discarded");
             return;
         }
 
-        if (markupForm.Outcome == MarkupForm.MarkupOutcome.Save)
-        {
-            if (!TrySaveCapture(edited, out var savedPath))
-            {
-                ShowSaveFailure(copied: false);
-                return;
-            }
-
-            if (_settings.ShowNotifications)
-            {
-                _trayIcon.ShowBalloonTip(1500, "Screenshot captured", savedPath ?? "No changes made", ToolTipIcon.Info);
-            }
-
-            return;
-        }
-
-        var copied = ClipboardHelper.TrySetImage(edited);
-        if (_settings.ShowNotifications)
-        {
-            var message = copied ? "Copied to clipboard" : "Could not copy to clipboard";
-            _trayIcon.ShowBalloonTip(1500, "Screenshot captured", message, copied ? ToolTipIcon.Info : ToolTipIcon.Warning);
-        }
+        Deliver(edited, markupForm.Outcome == MarkupForm.MarkupOutcome.Save ? CaptureAction.Save : CaptureAction.Copy);
     }
 
     /// <returns>False if saving failed. True with a null path means the user cancelled the dialog.</returns>
@@ -317,42 +276,27 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private void ShowSaveFailure(bool copied)
-    {
-        var where = _settings.SaveMode == SaveMode.AutoSave ? $" to {_settings.AutoSaveFolder}" : "";
-        var clipboardNote = copied ? " It was copied to the clipboard." : "";
-        ShowFailure("Screenshot not saved", $@"Couldn't save{where}.{clipboardNote} Details: %AppData%\Gnab\error.log");
-    }
-
-    // Failures always notify, even when per-capture notifications are off.
-    private void ShowFailure(string title, string message) =>
-        _trayIcon.ShowBalloonTip(6000, title, message, ToolTipIcon.Error);
-
     private string? SaveCapture(Bitmap bmp)
     {
-        string? savedPath;
+        var name = $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}";
         if (_settings.SaveMode == SaveMode.AutoSave)
         {
             Directory.CreateDirectory(_settings.AutoSaveFolder);
-            savedPath = ImageSaver.SaveUnique(bmp, _settings.AutoSaveFolder,
-                $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}", _settings.Format, _settings.JpegQuality);
-        }
-        else
-        {
-            using var sfd = new SaveFileDialog
-            {
-                FileName = $"Screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.{ImageSaver.Extension(_settings.Format)}",
-                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-                Filter = ImageSaver.SaveDialogFilter(_settings.Format)
-            };
-            savedPath = sfd.ShowDialog() == DialogResult.OK ? sfd.FileName : null;
-            if (savedPath != null)
-            {
-                ImageSaver.Save(bmp, savedPath, _settings.Format, _settings.JpegQuality);
-            }
+            return ImageSaver.SaveUnique(bmp, _settings.AutoSaveFolder, name, _settings.Format, _settings.JpegQuality);
         }
 
-        return savedPath;
+        using var sfd = new SaveFileDialog
+        {
+            FileName = $"{name}.{ImageSaver.Extension(_settings.Format)}",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            Filter = ImageSaver.SaveDialogFilter(_settings.Format),
+            // Otherwise the dialog leaves GNAB running from whatever folder was picked.
+            RestoreDirectory = true
+        };
+        if (sfd.ShowDialog() != DialogResult.OK) return null;
+
+        ImageSaver.Save(bmp, sfd.FileName, _settings.Format, _settings.JpegQuality);
+        return sfd.FileName;
     }
 
     private void OpenSettings()
@@ -363,14 +307,26 @@ public sealed class TrayApplicationContext : ApplicationContext
         // Hotkeys stay live while Settings is open so capture still works — they're only paused for
         // the brief moment a HotkeyField is actively recording a new combination, so that pressing
         // e.g. Ctrl+Shift+F to record doesn't also trigger a live capture.
-        form.HotkeyCaptureStarted += _hotkeyManager.UnregisterAll;
-        form.HotkeyCaptureEnded += RegisterHotkeys;
+        form.HotkeyCapturingChanged += capturing =>
+        {
+            if (capturing) _hotkeyManager.UnregisterAll();
+            else RegisterHotkeys();
+        };
 
         if (form.ShowDialog() == DialogResult.OK)
         {
             _settings = form.Result;
-            SettingsManager.Save(_settings);
             ThemeManager.Refresh(_settings.Theme);
+            try
+            {
+                SettingsManager.Save(_settings, SettingsManager.DefaultPath);
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write(ex);
+                Alert("Settings not saved",
+                    @"Your changes work until GNAB closes. Details: %AppData%\Gnab\error.log", ToolTipIcon.Error);
+            }
         }
 
         RegisterHotkeys();

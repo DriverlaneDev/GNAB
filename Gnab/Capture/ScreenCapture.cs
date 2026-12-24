@@ -1,13 +1,11 @@
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using Gnab.UI;
 
 namespace Gnab.Capture;
 
 public static class ScreenCapture
 {
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
@@ -45,9 +43,10 @@ public static class ScreenCapture
         public int Bottom;
     }
 
-    public static Bitmap CaptureFullScreen()
+    public static Bitmap CaptureFullScreen() => Grab(GetVirtualScreenBounds());
+
+    private static Bitmap Grab(Rectangle bounds)
     {
-        var bounds = GetVirtualScreenBounds();
         var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
         g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
@@ -56,7 +55,7 @@ public static class ScreenCapture
 
     public static Bitmap? CaptureActiveWindow()
     {
-        var hWnd = GetForegroundWindow();
+        var hWnd = ForegroundHelper.GetForegroundWindow();
         if (hWnd == IntPtr.Zero) return null;
 
         var hr = DwmGetWindowAttribute(hWnd, DwmwaExtendedFrameBounds, out var rect, Marshal.SizeOf<RECT>());
@@ -66,11 +65,6 @@ public static class ScreenCapture
         }
 
         var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
-        if (bounds.Width <= 0 || bounds.Height <= 0) return null;
-
-        var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-        using var g = Graphics.FromImage(bmp);
-        g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
-        return bmp;
+        return bounds.Width <= 0 || bounds.Height <= 0 ? null : Grab(bounds);
     }
 }

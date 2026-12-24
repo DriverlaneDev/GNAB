@@ -3,48 +3,16 @@ using Gnab.Startup;
 
 namespace Gnab.UI;
 
-public sealed class SettingsForm : Form
+public sealed class SettingsForm : GnabForm
 {
-    private sealed record ActionItem(DefaultAction Value, string Label)
+    private sealed record Option<T>(T Value, string Label)
     {
         public override string ToString() => Label;
     }
 
-    private static readonly ActionItem[] DefaultActionOptions =
-    {
-        new(DefaultAction.Save, "Save to file"),
-        new(DefaultAction.Copy, "Copy to clipboard"),
-        new(DefaultAction.SaveAndCopy, "Save + copy to clipboard"),
-        new(DefaultAction.Edit, "Copy + open editor to paste"),
-        new(DefaultAction.Markup, "Open markup editor"),
-        new(DefaultAction.Ask, "Ask each time")
-    };
-
-    private sealed record FormatItem(ImageFormatOption Value, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
-    private static readonly FormatItem[] FormatOptions =
-    {
-        new(ImageFormatOption.Png, ".png"),
-        new(ImageFormatOption.Jpeg, ".jpg"),
-        new(ImageFormatOption.Bmp, ".bmp"),
-        new(ImageFormatOption.Gif, ".gif"),
-        new(ImageFormatOption.Tiff, ".tif")
-    };
-
-    private sealed record ThemeItem(AppTheme Value, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
-    private static readonly ThemeItem[] ThemeOptions =
-    {
-        new(AppTheme.Light, "Light"),
-        new(AppTheme.Dark, "Dark"),
-        new(AppTheme.System, "Match Windows")
-    };
+    // Marker types so StyleControls can tell these apart from ordinary panels and labels.
+    private sealed class Divider : Panel;
+    private sealed class MutedLabel : Label;
 
     public AppSettings Result { get; }
 
@@ -53,167 +21,181 @@ public sealed class SettingsForm : Form
     // suppressed in dark mode, even with owner-draw and SetWindowTheme tricks.
     private readonly Panel _tabStrip = new() { Dock = DockStyle.Top, Height = 46 };
     private readonly Panel _tabContent = new() { Location = new Point(0, 46), Size = new Size(810, 250) };
-    private readonly List<RoundedButton> _tabButtons = new();
-    private readonly List<Panel> _tabPages = new();
+    private readonly List<(RoundedButton Button, Panel Page)> _tabs = new();
     private int _selectedTabIndex;
     private ThemePalette _currentPalette = ThemePalette.Light;
 
-    private readonly List<Panel> _dividers = new();
-    private readonly List<Label> _labels = new();
-    private readonly List<Label> _mutedLabels = new();
+    private readonly DarkComboBox _cmbDefaultAction = NewComboBox<DefaultAction>(360,
+        new(DefaultAction.Save, "Save to file"),
+        new(DefaultAction.Copy, "Copy to clipboard"),
+        new(DefaultAction.SaveAndCopy, "Save + copy to clipboard"),
+        new(DefaultAction.Edit, "Copy + open editor to paste"),
+        new(DefaultAction.Markup, "Open markup editor"),
+        new(DefaultAction.Ask, "Ask each time"));
 
-    private readonly Label _lblDefaultAction = new() { Text = "Default action after capture:", AutoSize = true };
-    private readonly DarkComboBox _cmbDefaultAction = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
-
-    private readonly Label _lblTheme = new() { Text = "Appearance:", AutoSize = true };
-    private readonly DarkComboBox _cmbTheme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+    private readonly DarkComboBox _cmbTheme = NewComboBox<AppTheme>(200,
+        new(AppTheme.Light, "Light"),
+        new(AppTheme.Dark, "Dark"),
+        new(AppTheme.System, "Match Windows"));
 
     private readonly AccentCheckBox _chkStartWithWindows = new() { Text = "Start GNAB with Windows", AutoSize = true };
     private readonly AccentCheckBox _chkShowNotifications = new() { Text = "Show a notification after each capture", AutoSize = true };
 
     private readonly RadioButton _rbPrompt = new() { Text = "Ask where to save each time", AutoSize = true };
     private readonly RadioButton _rbAutoSave = new() { Text = "Auto-save to a folder", AutoSize = true };
-    private readonly TextBox _txtFolder = new() { ReadOnly = true, Width = 420 };
+    private readonly TextBox _txtFolder = new() { ReadOnly = true, Width = 600 };
+    private readonly RoundedButton _btnBrowseFolder = new("Browse...", new Size(100, 34));
 
-    private readonly RoundedButton _btnBrowseFolder = new()
-    {
-        Text = "Browse...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(100, 34),
-        UseMnemonic = false
-    };
+    private readonly DarkComboBox _cmbFormat = NewComboBox<ImageFormatOption>(170,
+        new(ImageFormatOption.Png, ".png"),
+        new(ImageFormatOption.Jpeg, ".jpg"),
+        new(ImageFormatOption.Bmp, ".bmp"),
+        new(ImageFormatOption.Gif, ".gif"),
+        new(ImageFormatOption.Tiff, ".tif"));
 
-    private readonly DarkComboBox _cmbFormat = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
     private readonly NumericUpDown _numJpegQuality = new() { Minimum = 1, Maximum = 100, Width = 80 };
-    private readonly Label _lblJpegQuality = new() { Text = "JPEG quality:", AutoSize = true };
+    private readonly Label _lblJpegQuality = NewLabel("JPEG quality:");
 
-    private readonly DarkComboBox _cmbEditor = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
-    private readonly TextBox _txtCustomEditor = new() { ReadOnly = true, Width = 440 };
+    private readonly DarkComboBox _cmbEditor = NewComboBox<EditorChoice>(210,
+        new(EditorChoice.None, "None"),
+        new(EditorChoice.Paint, "Paint"),
+        new(EditorChoice.Photos, "Photos"),
+        new(EditorChoice.Custom, "Custom"));
 
-    private readonly RoundedButton _btnBrowseEditor = new()
-    {
-        Text = "Browse...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(100, 34),
-        UseMnemonic = false
-    };
+    private readonly TextBox _txtCustomEditor = new() { ReadOnly = true, Width = 626 };
+    private readonly RoundedButton _btnBrowseEditor = new("Browse...", new Size(100, 34));
 
     private readonly HotkeyField _fullScreenHotkey = new("Full screen:");
     private readonly HotkeyField _regionHotkey = new("Region:");
     private readonly HotkeyField _activeWindowHotkey = new("Active window:");
 
-    private readonly RoundedButton _btnOk = new()
-    {
-        Text = "OK", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(120, 40),
-        UseMnemonic = false
-    };
-
-    private readonly RoundedButton _btnCancel = new()
-    {
-        Text = "Cancel", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(120, 40),
-        DialogResult = DialogResult.Cancel, UseMnemonic = false
-    };
-
-    private readonly Label _lblVersion = new() { Text = $"v{AppInfo.Version}", AutoSize = true };
+    private readonly RoundedButton _btnOk = new("OK", new Size(120, 40));
+    private readonly RoundedButton _btnCancel = new("Cancel", new Size(120, 40)) { DialogResult = DialogResult.Cancel };
+    private readonly Label _lblVersion = new MutedLabel { Text = $"v{AppInfo.Version}", AutoSize = true };
 
     /// <summary>
-    /// Raised while a HotkeyField is actively waiting for a new key combination, so the tray context
-    /// can pause global hotkey registration just for that moment instead of the whole dialog's
+    /// Raised with true while a HotkeyField is actively waiting for a new key combination, so the tray
+    /// context can pause global hotkey registration just for that moment instead of the whole dialog's
     /// lifetime — otherwise capture would never trigger while Settings is open.
     /// </summary>
-    public event Action? HotkeyCaptureStarted;
-    public event Action? HotkeyCaptureEnded;
+    public event Action<bool>? HotkeyCapturingChanged;
 
-    public SettingsForm(AppSettings current)
+    public SettingsForm(AppSettings current) : base("GNAB - Settings", ThemeManager.SettingsBodyFont, popup: false)
     {
         Result = current.Clone();
-
-        AutoScaleDimensions = new SizeF(96f, 96f);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Font = ThemeManager.SettingsBodyFont;
-        Text = "GNAB - Settings";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(810, 350);
-        CancelButton = _btnCancel;
 
-        AddTab("General", BuildGeneralTab());
-        AddTab("Saving", BuildSavingTab());
-        AddTab("Editor", BuildEditorTab());
-        AddTab("Hotkeys", BuildHotkeysTab());
-        LayoutTabButtons();
+        AddTab("General",
+            At(26, 26, NewLabel("Default action after capture:")),
+            At(26, 54, _cmbDefaultAction),
+            At(26, 102, NewDivider()),
+            At(26, 118, _chkStartWithWindows),
+            At(26, 152, _chkShowNotifications),
+            At(26, 194, NewDivider()),
+            At(26, 212, NewLabel("Appearance:")),
+            At(150, 208, _cmbTheme));
+
+        AddTab("Saving",
+            At(26, 24, _rbPrompt),
+            At(26, 58, _rbAutoSave),
+            At(50, 92, _txtFolder),
+            At(662, 90, _btnBrowseFolder),
+            At(26, 138, NewDivider()),
+            At(26, 158, NewLabel("Save format:")),
+            At(150, 154, _cmbFormat),
+            At(26, 200, _lblJpegQuality),
+            At(150, 197, _numJpegQuality));
+
+        AddTab("Editor",
+            At(26, 28, NewLabel("Open capture in:")),
+            At(180, 24, _cmbEditor),
+            At(26, 72, _txtCustomEditor),
+            At(662, 70, _btnBrowseEditor));
+
+        AddTab("Hotkeys",
+            At(26, 26, _fullScreenHotkey),
+            At(26, 74, _regionHotkey),
+            At(26, 122, _activeWindowHotkey),
+            At(26, 186, new MutedLabel { Text = "Click a hotkey box, then press the key combination you want.", AutoSize = true }));
+
+        var x = 26;
+        foreach (var (button, _) in _tabs)
+        {
+            button.Location = new Point(x, 6);
+            x += button.Width + 3;
+        }
+
         Controls.Add(_tabContent);
         Controls.Add(_tabStrip);
         SelectTab(0);
 
         _btnCancel.Location = new Point(ClientSize.Width - 26 - _btnCancel.Width, 306);
         _btnOk.Location = new Point(_btnCancel.Location.X - 10 - _btnOk.Width, 306);
-        Controls.Add(_btnOk);
-        Controls.Add(_btnCancel);
-        AcceptButton = _btnOk;
-
         // Bottom-left of the footer, vertically centered against the OK/Cancel row.
         _lblVersion.Location = new Point(26, 306 + (_btnOk.Height - _lblVersion.Height) / 2);
-        _mutedLabels.Add(_lblVersion);
-        Controls.Add(_lblVersion);
+        Controls.AddRange([_btnOk, _btnCancel, _lblVersion]);
+        AcceptButton = _btnOk;
+        CancelButton = _btnCancel;
 
         LoadFromSettings(current);
         ApplyTheme(ThemeManager.Current);
 
         foreach (var field in new[] { _fullScreenHotkey, _regionHotkey, _activeWindowHotkey })
         {
-            field.CaptureStarted += () => HotkeyCaptureStarted?.Invoke();
-            field.CaptureEnded += () => HotkeyCaptureEnded?.Invoke();
+            field.CapturingChanged += capturing => HotkeyCapturingChanged?.Invoke(capturing);
         }
 
-        _rbAutoSave.CheckedChanged += (_, _) => UpdateSaveModeState();
+        _rbAutoSave.CheckedChanged += (_, _) => UpdateEnabledStates();
+        _cmbFormat.SelectedIndexChanged += (_, _) => UpdateEnabledStates();
+        _cmbEditor.SelectedIndexChanged += (_, _) => UpdateEnabledStates();
+        _cmbTheme.SelectedIndexChanged += (_, _) => ApplyTheme(ThemeManager.Resolve(Selected<AppTheme>(_cmbTheme)));
         _btnBrowseFolder.Click += (_, _) => BrowseFolder();
-        _cmbFormat.SelectedIndexChanged += (_, _) => UpdateFormatState();
-        _cmbEditor.SelectedIndexChanged += (_, _) => UpdateEditorState();
         _btnBrowseEditor.Click += (_, _) => BrowseEditor();
-        _cmbTheme.SelectedIndexChanged += (_, _) => PreviewTheme();
         _btnOk.Click += (_, _) => OnOk();
     }
 
-    protected override void OnHandleCreated(EventArgs e)
+    private static DarkComboBox NewComboBox<T>(int width, params Option<T>[] options)
     {
-        base.OnHandleCreated(e);
-        BrandColors.ApplyBrandTitleBar(this);
+        var comboBox = new DarkComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = width };
+        comboBox.Items.AddRange(options);
+        return comboBox;
     }
 
-    private void AddTab(string label, Panel page)
+    private static T Selected<T>(ComboBox comboBox) => ((Option<T>)comboBox.SelectedItem!).Value;
+
+    private static void Select<T>(ComboBox comboBox, T value) =>
+        comboBox.SelectedItem = comboBox.Items.Cast<Option<T>>().First(o => Equals(o.Value, value));
+
+    private static Label NewLabel(string text) => new() { Text = text, AutoSize = true };
+
+    private static Divider NewDivider() => new() { Size = new Size(758, 1) };
+
+    private static Control At(int x, int y, Control control)
     {
-        var index = _tabButtons.Count;
-        var button = new RoundedButton
-        {
-            Text = label, RoundTopOnly = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly,
-            MinimumSize = new Size(95, 40), UseMnemonic = false
-        };
+        control.Location = new Point(x, y);
+        return control;
+    }
+
+    private void AddTab(string label, params Control[] controls)
+    {
+        var index = _tabs.Count;
+        var button = new RoundedButton(label, new Size(95, 40)) { RoundTopOnly = true };
         button.Click += (_, _) => SelectTab(index);
 
-        page.Size = _tabContent.Size;
-        page.Visible = false;
+        var page = new Panel { Size = _tabContent.Size, Visible = false };
+        page.Controls.AddRange(controls);
 
-        _tabButtons.Add(button);
-        _tabPages.Add(page);
+        _tabs.Add((button, page));
         _tabStrip.Controls.Add(button);
         _tabContent.Controls.Add(page);
-    }
-
-    private void LayoutTabButtons()
-    {
-        var x = 26;
-        foreach (var button in _tabButtons)
-        {
-            button.Location = new Point(x, 6);
-            x += button.Width + 3;
-        }
     }
 
     private void SelectTab(int index)
     {
         _selectedTabIndex = index;
-        for (var i = 0; i < _tabPages.Count; i++)
+        for (var i = 0; i < _tabs.Count; i++)
         {
-            _tabPages[i].Visible = i == index;
+            _tabs[i].Page.Visible = i == index;
         }
 
         // Use the form's own actively-previewed palette, not the global ThemeManager.Current — the
@@ -225,156 +207,34 @@ public sealed class SettingsForm : Form
 
     private void RestyleTabButtons(ThemePalette palette)
     {
-        for (var i = 0; i < _tabButtons.Count; i++)
+        for (var i = 0; i < _tabs.Count; i++)
         {
-            ThemeManager.StyleTabButton(_tabButtons[i], palette, isSelected: i == _selectedTabIndex);
+            ThemeManager.StyleTabButton(_tabs[i].Button, palette, isSelected: i == _selectedTabIndex);
         }
-    }
-
-    private Panel BuildGeneralTab()
-    {
-        var page = new Panel();
-        _lblDefaultAction.Location = new Point(26, 26);
-        _cmbDefaultAction.Location = new Point(26, 54);
-        _cmbDefaultAction.Items.AddRange(DefaultActionOptions);
-
-        var divider1 = new Panel { Location = new Point(26, 102), Size = new Size(758, 1) };
-        _dividers.Add(divider1);
-
-        _chkStartWithWindows.Location = new Point(26, 118);
-        _chkShowNotifications.Location = new Point(26, 152);
-
-        var divider2 = new Panel { Location = new Point(26, 194), Size = new Size(758, 1) };
-        _dividers.Add(divider2);
-
-        _lblTheme.Location = new Point(26, 212);
-        _cmbTheme.Location = new Point(150, 208);
-        _cmbTheme.Items.AddRange(ThemeOptions);
-
-        _labels.Add(_lblDefaultAction);
-        _labels.Add(_lblTheme);
-
-        page.Controls.Add(_lblDefaultAction);
-        page.Controls.Add(_cmbDefaultAction);
-        page.Controls.Add(divider1);
-        page.Controls.Add(_chkStartWithWindows);
-        page.Controls.Add(_chkShowNotifications);
-        page.Controls.Add(divider2);
-        page.Controls.Add(_lblTheme);
-        page.Controls.Add(_cmbTheme);
-        return page;
-    }
-
-    private Panel BuildSavingTab()
-    {
-        var page = new Panel();
-        _rbPrompt.Location = new Point(26, 24);
-        _rbAutoSave.Location = new Point(26, 58);
-        _txtFolder.Location = new Point(50, 92);
-        _txtFolder.Width = 600;
-        _btnBrowseFolder.Location = new Point(662, 90);
-
-        var divider = new Panel { Location = new Point(26, 138), Size = new Size(758, 1) };
-        _dividers.Add(divider);
-
-        var lblFormat = new Label { Text = "Save format:", AutoSize = true, Location = new Point(26, 158) };
-        _labels.Add(lblFormat);
-        _cmbFormat.Location = new Point(150, 154);
-        _cmbFormat.Items.AddRange(FormatOptions);
-
-        _lblJpegQuality.Location = new Point(26, 200);
-        _labels.Add(_lblJpegQuality);
-        _numJpegQuality.Location = new Point(150, 197);
-
-        page.Controls.Add(_rbPrompt);
-        page.Controls.Add(_rbAutoSave);
-        page.Controls.Add(_txtFolder);
-        page.Controls.Add(_btnBrowseFolder);
-        page.Controls.Add(divider);
-        page.Controls.Add(lblFormat);
-        page.Controls.Add(_cmbFormat);
-        page.Controls.Add(_lblJpegQuality);
-        page.Controls.Add(_numJpegQuality);
-        return page;
-    }
-
-    private Panel BuildEditorTab()
-    {
-        var page = new Panel();
-        var lblEditor = new Label { Text = "Open capture in:", AutoSize = true, Location = new Point(26, 28) };
-        _labels.Add(lblEditor);
-        _cmbEditor.Location = new Point(180, 24);
-        _cmbEditor.Items.AddRange(Enum.GetNames<EditorChoice>());
-
-        _txtCustomEditor.Location = new Point(26, 72);
-        _txtCustomEditor.Width = 626;
-        _btnBrowseEditor.Location = new Point(662, 70);
-
-        page.Controls.Add(lblEditor);
-        page.Controls.Add(_cmbEditor);
-        page.Controls.Add(_txtCustomEditor);
-        page.Controls.Add(_btnBrowseEditor);
-        return page;
-    }
-
-    private Panel BuildHotkeysTab()
-    {
-        var page = new Panel();
-        _fullScreenHotkey.Location = new Point(26, 26);
-        _regionHotkey.Location = new Point(26, 74);
-        _activeWindowHotkey.Location = new Point(26, 122);
-
-        page.Controls.Add(_fullScreenHotkey);
-        page.Controls.Add(_regionHotkey);
-        page.Controls.Add(_activeWindowHotkey);
-
-        var hint = new Label
-        {
-            Text = "Click a hotkey box, then press the key combination you want.",
-            AutoSize = true,
-            Location = new Point(26, 186)
-        };
-        _mutedLabels.Add(hint);
-        page.Controls.Add(hint);
-        return page;
     }
 
     private void LoadFromSettings(AppSettings settings)
     {
         _chkStartWithWindows.Checked = StartupManager.IsEnabled();
         _chkShowNotifications.Checked = settings.ShowNotifications;
-        _cmbDefaultAction.SelectedItem = DefaultActionOptions.First(o => o.Value == settings.DefaultAction);
-        _cmbTheme.SelectedItem = ThemeOptions.First(o => o.Value == settings.Theme);
+        Select(_cmbDefaultAction, settings.DefaultAction);
+        Select(_cmbTheme, settings.Theme);
 
         _rbPrompt.Checked = settings.SaveMode == SaveMode.Prompt;
         _rbAutoSave.Checked = settings.SaveMode == SaveMode.AutoSave;
         _txtFolder.Text = settings.AutoSaveFolder;
 
-        _cmbFormat.SelectedItem = FormatOptions.First(o => o.Value == settings.Format);
+        Select(_cmbFormat, settings.Format);
         _numJpegQuality.Value = settings.JpegQuality;
 
-        _cmbEditor.SelectedItem = settings.Editor.ToString();
+        Select(_cmbEditor, settings.Editor);
         _txtCustomEditor.Text = settings.CustomEditorPath;
 
-        _fullScreenHotkey.Combo = settings.FullScreenHotkey.Clone();
-        _regionHotkey.Combo = settings.RegionHotkey.Clone();
-        _activeWindowHotkey.Combo = settings.ActiveWindowHotkey.Clone();
+        _fullScreenHotkey.Combo = settings.FullScreenHotkey;
+        _regionHotkey.Combo = settings.RegionHotkey;
+        _activeWindowHotkey.Combo = settings.ActiveWindowHotkey;
 
-        UpdateSaveModeState();
-        UpdateFormatState();
-        UpdateEditorState();
-    }
-
-    private void PreviewTheme()
-    {
-        var chosen = ((ThemeItem)_cmbTheme.SelectedItem!).Value;
-        var palette = chosen switch
-        {
-            AppTheme.Dark => ThemePalette.Dark,
-            AppTheme.Light => ThemePalette.Light,
-            _ => ThemeManager.Current
-        };
-        ApplyTheme(palette);
+        UpdateEnabledStates();
     }
 
     private void ApplyTheme(ThemePalette palette)
@@ -385,83 +245,59 @@ public sealed class SettingsForm : Form
         _tabContent.BackColor = palette.Canvas;
         RestyleTabButtons(palette);
 
-        foreach (var page in _tabPages)
+        foreach (var (_, page) in _tabs)
         {
             page.BackColor = palette.Surface;
+            StyleControls(page.Controls, palette);
         }
 
-        foreach (var divider in _dividers)
-        {
-            divider.BackColor = palette.Border;
-        }
-
-        foreach (var label in _labels)
-        {
-            label.ForeColor = palette.TextPrimary;
-        }
-
-        foreach (var label in _mutedLabels)
-        {
-            label.ForeColor = palette.TextSecondary;
-        }
-
-        ThemeManager.StyleCheckBox(_chkStartWithWindows, palette);
-        ThemeManager.StyleCheckBox(_chkShowNotifications, palette);
-        _rbPrompt.ForeColor = palette.TextPrimary;
-        _rbAutoSave.ForeColor = palette.TextPrimary;
-        _lblJpegQuality.ForeColor = palette.TextPrimary;
-
-        ThemeManager.StyleComboBox(_cmbDefaultAction, palette);
-        ThemeManager.StyleComboBox(_cmbTheme, palette);
-        ThemeManager.StyleComboBox(_cmbFormat, palette);
-        ThemeManager.StyleComboBox(_cmbEditor, palette);
-
-        ThemeManager.StyleTextBox(_txtFolder, palette);
-        ThemeManager.StyleTextBox(_txtCustomEditor, palette);
-        _numJpegQuality.BackColor = palette.InputFill;
-        _numJpegQuality.ForeColor = palette.TextPrimary;
-
-        ThemeManager.StyleButton(_btnBrowseFolder, palette);
-        ThemeManager.StyleButton(_btnBrowseEditor, palette);
-        ThemeManager.StyleButton(_btnOk, palette, emphasized: true);
-        ThemeManager.StyleButton(_btnCancel, palette);
-
-        _fullScreenHotkey.ApplyTheme(palette);
-        _regionHotkey.ApplyTheme(palette);
-        _activeWindowHotkey.ApplyTheme(palette);
-
-        // StyleButton/StyleTabButton force the small (9.5pt) emphasis font; re-apply the scaled Settings
-        // font afterwards so buttons and tabs match the rest of this deliberately larger dialog.
-        foreach (var button in _tabButtons)
-        {
-            button.Font = ThemeManager.SettingsEmphasisFont;
-        }
-
-        _btnBrowseFolder.Font = ThemeManager.SettingsEmphasisFont;
-        _btnBrowseEditor.Font = ThemeManager.SettingsEmphasisFont;
-        _btnOk.Font = ThemeManager.SettingsEmphasisFont;
-        _btnCancel.Font = ThemeManager.SettingsEmphasisFont;
+        StyleControls(new Control[] { _btnOk, _btnCancel, _lblVersion }, palette);
     }
 
-    private void UpdateSaveModeState()
+    private void StyleControls(System.Collections.IEnumerable controls, ThemePalette palette)
     {
-        var isAuto = _rbAutoSave.Checked;
-        _txtFolder.Enabled = isAuto;
-        _btnBrowseFolder.Enabled = isAuto;
+        foreach (Control control in controls)
+        {
+            switch (control)
+            {
+                case RoundedButton button:
+                    ThemeManager.StyleButton(button, palette, emphasized: button == _btnOk, ThemeManager.SettingsEmphasisFont);
+                    break;
+                case DarkComboBox comboBox:
+                    comboBox.ApplyTheme(palette);
+                    break;
+                case AccentCheckBox checkBox:
+                    checkBox.ApplyTheme(palette);
+                    break;
+                case TextBox textBox:
+                    ThemeManager.StyleTextBox(textBox, palette);
+                    break;
+                case NumericUpDown number:
+                    number.BackColor = palette.InputFill;
+                    number.ForeColor = palette.TextPrimary;
+                    break;
+                case MutedLabel:
+                    control.ForeColor = palette.TextSecondary;
+                    break;
+                case Divider:
+                    control.BackColor = palette.Border;
+                    break;
+                case HotkeyField:
+                    control.BackColor = palette.Surface;
+                    StyleControls(control.Controls, palette);
+                    break;
+                default:
+                    control.ForeColor = palette.TextPrimary;
+                    break;
+            }
+        }
     }
 
-    private void UpdateFormatState()
+    private void UpdateEnabledStates()
     {
-        var isJpeg = (_cmbFormat.SelectedItem as FormatItem)?.Value == ImageFormatOption.Jpeg;
-        _numJpegQuality.Enabled = isJpeg;
-        _lblJpegQuality.Enabled = isJpeg;
-    }
-
-    private void UpdateEditorState()
-    {
-        var isCustom = _cmbEditor.SelectedItem as string == nameof(EditorChoice.Custom);
-        _txtCustomEditor.Enabled = isCustom;
-        _btnBrowseEditor.Enabled = isCustom;
+        _txtFolder.Enabled = _btnBrowseFolder.Enabled = _rbAutoSave.Checked;
+        _numJpegQuality.Enabled = _lblJpegQuality.Enabled = Selected<ImageFormatOption>(_cmbFormat) == ImageFormatOption.Jpeg;
+        _txtCustomEditor.Enabled = _btnBrowseEditor.Enabled = Selected<EditorChoice>(_cmbEditor) == EditorChoice.Custom;
     }
 
     private void BrowseFolder()
@@ -486,46 +322,46 @@ public sealed class SettingsForm : Form
         }
     }
 
+    private void ShowMessage(string title, string message, MessageBoxIcon icon = MessageBoxIcon.Warning) =>
+        MessageBox.Show(this, message, title, MessageBoxButtons.OK, icon);
+
     private void OnOk()
     {
-        var combos = new[] { _fullScreenHotkey.Combo, _regionHotkey.Combo, _activeWindowHotkey.Combo };
-        var assigned = combos.Where(c => c.IsAssigned).ToList();
-        if (assigned.Count != assigned.Distinct().Count())
-        {
-            MessageBox.Show(this, "Each capture mode needs a different hotkey.", "Duplicate hotkey",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        if (_rbAutoSave.Checked && string.IsNullOrWhiteSpace(_txtFolder.Text))
-        {
-            MessageBox.Show(this, "Choose a folder to auto-save screenshots to.", "Missing folder",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        var chosenAction = ((ActionItem)_cmbDefaultAction.SelectedItem!).Value;
-        var chosenEditor = Enum.Parse<EditorChoice>((string)_cmbEditor.SelectedItem!);
-        if (chosenAction == DefaultAction.Edit && chosenEditor == EditorChoice.None)
-        {
-            MessageBox.Show(this,
-                "Default action is set to \"Copy + open editor to paste\" but no editor is chosen on the Editor tab. " +
-                "Screenshots will still be copied to the clipboard, but no editor will open until you pick one.",
-                "No editor configured", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-
-        Result.DefaultAction = chosenAction;
+        Result.DefaultAction = Selected<DefaultAction>(_cmbDefaultAction);
         Result.ShowNotifications = _chkShowNotifications.Checked;
-        Result.Theme = ((ThemeItem)_cmbTheme.SelectedItem!).Value;
+        Result.Theme = Selected<AppTheme>(_cmbTheme);
         Result.SaveMode = _rbAutoSave.Checked ? SaveMode.AutoSave : SaveMode.Prompt;
         Result.AutoSaveFolder = _txtFolder.Text;
-        Result.Format = ((FormatItem)_cmbFormat.SelectedItem!).Value;
+        Result.Format = Selected<ImageFormatOption>(_cmbFormat);
         Result.JpegQuality = (int)_numJpegQuality.Value;
-        Result.Editor = chosenEditor;
+        Result.Editor = Selected<EditorChoice>(_cmbEditor);
         Result.CustomEditorPath = _txtCustomEditor.Text;
         Result.FullScreenHotkey = _fullScreenHotkey.Combo;
         Result.RegionHotkey = _regionHotkey.Combo;
         Result.ActiveWindowHotkey = _activeWindowHotkey.Combo;
+
+        // The form stays open on these, and Result only counts once DialogResult is OK.
+        var assigned = new[] { Result.FullScreenHotkey, Result.RegionHotkey, Result.ActiveWindowHotkey }
+            .Where(c => c.IsAssigned).ToList();
+        if (assigned.Count != assigned.Distinct().Count())
+        {
+            ShowMessage("Duplicate hotkey", "Each capture mode needs a different hotkey.");
+            return;
+        }
+
+        if (Result.SaveMode == SaveMode.AutoSave && string.IsNullOrWhiteSpace(Result.AutoSaveFolder))
+        {
+            ShowMessage("Missing folder", "Choose a folder to auto-save screenshots to.");
+            return;
+        }
+
+        if (Result is { DefaultAction: DefaultAction.Edit, Editor: EditorChoice.None })
+        {
+            ShowMessage("No editor configured",
+                "Default action is set to \"Copy + open editor to paste\" but no editor is chosen on the Editor tab. " +
+                "Screenshots will still be copied to the clipboard, but no editor will open until you pick one.",
+                MessageBoxIcon.Information);
+        }
 
         try
         {
@@ -533,8 +369,7 @@ public sealed class SettingsForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Could not update the Windows startup setting:\n{ex.Message}",
-                "Startup setting", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ShowMessage("Startup setting", $"Could not update the Windows startup setting:\n{ex.Message}");
         }
 
         DialogResult = DialogResult.OK;
